@@ -274,8 +274,8 @@ private fun SearchPage(ui: UiState, actions: Actions, onSheet: (Sheet) -> Unit) 
 }
 
 @Composable
-private fun UpdateRow(u: Update, actions: Actions) = Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer).padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 4.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-    val ink = MaterialTheme.colorScheme.onSecondaryContainer
+private fun UpdateRow(u: Update, actions: Actions) = Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 4.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+    val ink = MaterialTheme.colorScheme.onSurface
     if (u.progress == null) {
         Text("Version ${u.version} disponible", Modifier.weight(1f), color = ink)
         TextButton(actions::installUpdate) { Text("Installer") }
