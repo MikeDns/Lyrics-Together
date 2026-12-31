@@ -3,7 +3,14 @@ package com.lyricpilote.app.ui
 import android.graphics.Bitmap
 import android.os.Build
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.ui.draw.shadow
+import kotlin.math.abs
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -50,6 +57,15 @@ import kotlinx.coroutines.delay
 private val Soft = Color.White.copy(alpha = .75f)
 private val Dim = Color.White.copy(alpha = .55f)
 
+/** La teinte de la pochette, assez claire pour se lire sur le fond sombre du lecteur. */
+private val LocalAccent = compositionLocalOf { Color.White }
+
+@Composable
+private fun rememberAccent(art: Bitmap?): Color {
+    val tint = rememberTint(art)
+    return animateColorAsState(remember(tint) { tint?.let { Tones(it).of(26f, 90f) } ?: Color.White }, tween(700), label = "accent").value
+}
+
 enum class Pane { ART, LYRICS, QUEUE }
 
 @Composable
@@ -65,14 +81,18 @@ fun PlayerScreen(ui: UiState, position: State<Long>, actions: Actions, onSheet: 
         val pane = when { ui.timing != null || adjusting -> Pane.LYRICS; low && chosen == Pane.ART -> Pane.LYRICS; else -> chosen }
         BackHandler(!docked || ui.timing != null || adjusting) { if (ui.timing != null) actions.cancelTiming() else if (adjusting) onAdjust(false) else if (pane != Pane.ART && !low) chosen = Pane.ART else actions.expand(false) }
         KeepScreenOn(pane == Pane.LYRICS && ui.playing)
-        CompositionLocalProvider(LocalContentColor provides Color.White) {
+        CompositionLocalProvider(LocalContentColor provides Color.White, LocalAccent provides rememberAccent(art)) {
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), horizontalAlignment = Alignment.CenterHorizontally) {
                 TopBar(ui, pane, docked, actions, onSheet)
                 val area = Modifier.weight(1f).widthIn(max = 640.dp).fillMaxWidth()
-                when (pane) {
-                    Pane.ART -> ArtPane(ui, art, position, area) { chosen = Pane.LYRICS }
-                    Pane.LYRICS -> LyricsArea(ui, position, actions, area, adjusting, onAdjust)
-                    Pane.QUEUE -> QueuePane(ui, actions, area)
+                AnimatedContent(pane, area, transitionSpec = {
+                    (fadeIn(tween(260, 60)) + scaleIn(tween(320), .94f)) togetherWith (fadeOut(tween(140)) + scaleOut(tween(200), .97f))
+                }, label = "volet") { shown ->
+                    when (shown) {
+                        Pane.ART -> ArtPane(ui, art, position, actions, Modifier.fillMaxSize()) { chosen = Pane.LYRICS }
+                        Pane.LYRICS -> LyricsArea(ui, position, actions, Modifier.fillMaxSize(), adjusting, onAdjust)
+                        Pane.QUEUE -> QueuePane(ui, actions, Modifier.fillMaxSize())
+                    }
                 }
                 Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 12.dp)) {
                     if (low) Row(verticalAlignment = Alignment.CenterVertically) {
@@ -80,7 +100,7 @@ fun PlayerScreen(ui: UiState, position: State<Long>, actions: Actions, onSheet: 
                         Seek(ui, position, actions, Modifier.weight(1f))
                         PaneButtons(pane) { chosen = it; onAdjust(false) }
                     } else {
-                        if (pane == Pane.ART) TitleRow(ui, actions)
+                        AnimatedVisibility(pane == Pane.ART) { TitleRow(ui, actions) }
                         Seek(ui, position, actions)
                         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                             Toggle(Icons.Rounded.Shuffle, if (ui.shuffle) "Lecture aléatoire activée" else "Lecture aléatoire désactivée", ui.shuffle, actions::toggleShuffle)
@@ -102,11 +122,11 @@ fun PlayerScreen(ui: UiState, position: State<Long>, actions: Actions, onSheet: 
 /** La pochette, réduite à quelques points puis étirée, donne le fond ; le voile garde le texte lisible. */
 @Composable
 private fun Backdrop(art: Bitmap?) {
-    if (art == null) return
-    val tiny = remember(art) { art.scale(6, 6).asImageBitmap() }
-    val vivid = remember { ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.5f) }) }
-    Image(tiny, null, Modifier.fillMaxSize().then(if (Build.VERSION.SDK_INT >= 31) Modifier.blur(64.dp) else Modifier), contentScale = ContentScale.FillBounds, colorFilter = vivid, filterQuality = FilterQuality.High)
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .5f), Color.Black.copy(alpha = .7f)))))
+    val vivid = remember { ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.6f) }) }
+    Crossfade(art, animationSpec = tween(900), label = "fond") { shown ->
+        if (shown != null) Image(remember(shown) { shown.scale(6, 6).asImageBitmap() }, null, Modifier.fillMaxSize().then(if (Build.VERSION.SDK_INT >= 31) Modifier.blur(64.dp) else Modifier), contentScale = ContentScale.FillBounds, colorFilter = vivid, filterQuality = FilterQuality.High)
+    }
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .42f), Color.Black.copy(alpha = .7f)))))
 }
 
 @Composable
@@ -129,14 +149,34 @@ private fun TopBar(ui: UiState, pane: Pane, docked: Boolean, actions: Actions, o
 }
 
 @Composable
-private fun ArtPane(ui: UiState, art: Bitmap?, position: State<Long>, modifier: Modifier, onLyrics: () -> Unit) = Column(modifier.padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+private fun ArtPane(ui: UiState, art: Bitmap?, position: State<Long>, actions: Actions, modifier: Modifier, onLyrics: () -> Unit) = Column(modifier.padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
     BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(vertical = 12.dp), Alignment.Center) {
         // Une miniature YouTube garde sa largeur d'origine, une pochette carrée reste carrée.
         val ratio = art?.let { (it.width.toFloat() / it.height).coerceIn(1f, 1.78f) } ?: 1f
         val width = minOf(maxWidth, maxHeight * ratio)
-        Box(Modifier.size(width, width / ratio).clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = .08f)), Alignment.Center) {
-            if (art != null) Image(remember(art) { art.asImageBitmap() }, "Pochette", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            else Icon(Icons.Rounded.MusicNote, null, Modifier.size(width * .3f), tint = Dim)
+        // En pause, la pochette recule d'un pas. Glissée de côté, elle change de morceau.
+        val near by animateFloatAsState(if (ui.playing) 1f else .9f, spring(dampingRatio = .6f, stiffness = 260f), label = "pochette")
+        var slide by remember { mutableFloatStateOf(0f) }
+        val far = with(LocalDensity.current) { width.toPx() }
+        val shape = RoundedCornerShape(20.dp)
+        Box(Modifier.size(width, width / ratio).graphicsLayer {
+            scaleX = near; scaleY = near
+            translationX = slide; rotationZ = slide / far * 5f; alpha = 1f - (abs(slide) / far).coerceAtMost(1f) * .6f
+        }.draggable(rememberDraggableState { slide += it }, Orientation.Horizontal, onDragStopped = { speed ->
+            if (abs(slide) > far * .28f || abs(speed) > 1800f && slide * speed > 0f) {
+                val way = if (slide < 0f) -1f else 1f
+                animate(slide, way * far * 1.2f, animationSpec = tween(140)) { v, _ -> slide = v }
+                if (way < 0f) actions.next() else actions.previous()
+                slide = -way * far * .5f
+            }
+            animate(slide, 0f, animationSpec = spring(dampingRatio = .75f, stiffness = 320f)) { v, _ -> slide = v }
+        }).shadow(if (art == null) 0.dp else 28.dp, shape).clip(shape).background(Color.White.copy(alpha = .08f)), Alignment.Center) {
+            Crossfade(art, animationSpec = tween(420), label = "image") { shown ->
+                Box(Modifier.fillMaxSize(), Alignment.Center) {
+                    if (shown != null) Image(remember(shown) { shown.asImageBitmap() }, "Pochette", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                    else Icon(Icons.Rounded.MusicNote, null, Modifier.size(width * .3f), tint = Dim)
+                }
+            }
         }
     }
     val doc = (ui.lyrics as? LyricsState.Ready)?.doc
@@ -164,7 +204,15 @@ private fun TitleRow(ui: UiState, actions: Actions) = Row(Modifier.fillMaxWidth(
         Text(track.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(track.artist.ifEmpty { "Artiste inconnu" }, color = Soft, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
-    IconButton({ actions.toggleFavorite(track) }) { Icon(if (loved) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (loved) "Retirer des favoris" else "Ajouter aux favoris") }
+    val beat = remember { Animatable(1f) }
+    val scope = rememberCoroutineScope()
+    IconButton({
+        actions.toggleFavorite(track)
+        if (!loved) scope.launch { beat.animateTo(1.4f, tween(110)); beat.animateTo(1f, spring(dampingRatio = .35f, stiffness = 420f)) }
+    }) {
+        Icon(if (loved) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (loved) "Retirer des favoris" else "Ajouter aux favoris",
+            Modifier.graphicsLayer { scaleX = beat.value; scaleY = beat.value }, tint = if (loved) LocalAccent.current else Color.White)
+    }
 }
 
 @Composable
@@ -188,7 +236,7 @@ private fun QueuePane(ui: UiState, actions: Actions, modifier: Modifier) {
                     .background(if (held == item.key) Color(0xFF35373A) else Color.Transparent).clickable(onClickLabel = "Écouter") { actions.jumpTo(item.index) }.padding(start = 24.dp, end = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (now) Icon(Icons.Rounded.GraphicEq, "En lecture", Modifier.padding(end = 12.dp).size(20.dp))
+                if (now) { Bars(ui.playing, LocalAccent.current); Spacer(Modifier.width(12.dp)) }
                 Column(Modifier.weight(1f)) {
                     Text(item.track.title, fontWeight = if (now) FontWeight.SemiBold else FontWeight.Normal, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(item.track.artist, color = Soft, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -233,7 +281,7 @@ private fun LyricsArea(ui: UiState, position: State<Long>, actions: Actions, mod
 }
 
 @Composable
-private fun Synced(doc: LyricsDoc, position: State<Long>, actions: Actions, size: TextUnit, modifier: Modifier, adjusting: Boolean, onAdjust: (Boolean) -> Unit) = Column(modifier) {
+private fun Synced(doc: LyricsDoc, position: State<Long>, actions: Actions, textSize: TextUnit, modifier: Modifier, adjusting: Boolean, onAdjust: (Boolean) -> Unit) = Column(modifier) {
     val list = rememberLazyListState()
     val lines = doc.lines
     val active by remember(doc) { derivedStateOf { Lrc.activeIndex(lines, position.value, doc.offsetMs) } }
@@ -258,9 +306,11 @@ private fun Synced(doc: LyricsDoc, position: State<Long>, actions: Actions, size
             itemsIndexed(lines) { i, line ->
                 val now = i == active
                 val tint by animateColorAsState(if (now) Color.White else Dim, label = "ligne")
+                // La ligne chantée s'avance, les autres restent en retrait.
+                val size by animateFloatAsState(if (now) 1f else .93f, spring(dampingRatio = .75f, stiffness = 300f), label = "taille")
                 Text(
-                    line.text.ifBlank { "♪" }, color = tint, style = lyricStyle(size),
-                    modifier = Modifier.fillMaxWidth().semantics { selected = now }
+                    line.text.ifBlank { "♪" }, color = tint, style = lyricStyle(textSize),
+                    modifier = Modifier.fillMaxWidth().graphicsLayer { scaleX = size; scaleY = size; transformOrigin = TransformOrigin(0f, .5f) }.semantics { selected = now }
                         .clickable(remember { MutableInteractionSource() }, null, onClickLabel = if (adjusting) "Cette ligne commence maintenant" else "Aller à cette ligne") {
                             follow = true
                             // En réglage, toucher la ligne qu'on entend la fait commencer à cet instant.
@@ -351,13 +401,15 @@ private fun Plain(text: String, onClick: () -> Unit) = Plain(text, Modifier, tru
 private fun Seek(ui: UiState, position: State<Long>, actions: Actions, modifier: Modifier = Modifier) = Column(modifier.fillMaxWidth()) {
     val total = (ui.current?.durationMs ?: 1).coerceAtLeast(1)
     var held by remember { mutableStateOf<Float?>(null) }
+    val accent = LocalAccent.current
+    val grip by animateFloatAsState(if (held != null) 1.6f else 1f, spring(dampingRatio = .6f, stiffness = 600f), label = "curseur")
     val shown = held ?: position.value.coerceIn(0, total).toFloat()
-    val colors = SliderDefaults.colors(activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = .28f))
+    val colors = SliderDefaults.colors(activeTrackColor = LocalAccent.current, inactiveTrackColor = Color.White.copy(alpha = .28f))
     Slider(
         shown, { held = it }, Modifier.fillMaxWidth().padding(horizontal = 12.dp).height(28.dp)
             .semantics { contentDescription = "Position dans le morceau"; stateDescription = "${clock(shown.toLong())} sur ${clock(total)}" },
         valueRange = 0f..total.toFloat(), onValueChangeFinished = { held?.let { actions.seek(it.toLong()) }; held = null },
-        thumb = { Box(Modifier.size(12.dp).background(Color.White, CircleShape)) },
+        thumb = { Box(Modifier.size(12.dp).graphicsLayer { scaleX = grip; scaleY = grip }.background(accent, CircleShape)) },
         track = { SliderDefaults.Track(it, Modifier.height(3.dp), colors = colors, thumbTrackGapSize = 0.dp, drawStopIndicator = null) },
     )
     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
@@ -369,8 +421,13 @@ private fun Seek(ui: UiState, position: State<Long>, actions: Actions, modifier:
 @Composable
 private fun Transport(ui: UiState, actions: Actions, small: Boolean) {
     IconButton(actions::previous, Modifier.size(if (small) 44.dp else 56.dp)) { Icon(Icons.Rounded.SkipPrevious, "Morceau précédent", Modifier.size(if (small) 28.dp else 40.dp)) }
-    IconButton(actions::togglePlay, Modifier.size(if (small) 48.dp else 72.dp).then(if (small) Modifier else Modifier.background(Color.White, CircleShape))) {
-        Icon(if (ui.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (ui.playing) "Pause" else "Lecture", Modifier.size(if (small) 36.dp else 42.dp), tint = if (small) Color.White else Color(0xFF17181A))
+    // Rond à l'arrêt, plus carré pendant la lecture.
+    val corner by animateDpAsState(if (ui.playing) 24.dp else 36.dp, spring(dampingRatio = .6f, stiffness = 400f), label = "bouton")
+    val touch = remember { MutableInteractionSource() }
+    IconButton(actions::togglePlay, Modifier.yields(touch, .9f).size(if (small) 48.dp else 72.dp).then(if (small) Modifier else Modifier.background(LocalAccent.current, RoundedCornerShape(corner))), interactionSource = touch) {
+        AnimatedContent(ui.playing, transitionSpec = { (scaleIn(tween(180), .6f) + fadeIn(tween(180))) togetherWith (scaleOut(tween(120), .6f) + fadeOut(tween(120))) }, label = "lecture") { on ->
+            Icon(if (on) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (on) "Pause" else "Lecture", Modifier.size(if (small) 36.dp else 42.dp), tint = if (small) Color.White else Color(0xFF17181A))
+        }
     }
     IconButton(actions::next, Modifier.size(if (small) 44.dp else 56.dp)) { Icon(Icons.Rounded.SkipNext, "Morceau suivant", Modifier.size(if (small) 28.dp else 40.dp)) }
 }
@@ -379,7 +436,7 @@ private fun Transport(ui: UiState, actions: Actions, small: Boolean) {
 @Composable
 private fun Toggle(icon: ImageVector, label: String, on: Boolean, onClick: () -> Unit) = IconButton(onClick, Modifier.semantics { selected = on }) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(icon, label, tint = if (on) Color.White else Color.White.copy(alpha = .65f))
-        Box(Modifier.padding(top = 2.dp).size(4.dp).background(if (on) Color.White else Color.Transparent, CircleShape))
+        Icon(icon, label, tint = if (on) LocalAccent.current else Color.White.copy(alpha = .65f))
+        Box(Modifier.padding(top = 2.dp).size(4.dp).background(if (on) LocalAccent.current else Color.Transparent, CircleShape))
     }
 }

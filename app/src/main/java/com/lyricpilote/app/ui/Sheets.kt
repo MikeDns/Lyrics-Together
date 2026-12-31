@@ -3,7 +3,12 @@ package com.lyricpilote.app.ui
 import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -108,7 +113,8 @@ fun SheetContent(sheet: Sheet, ui: UiState, actions: Actions, host: Host, go: (S
                     Pick(if (v == 1f) "Normale" else "× " + v.toString().removeSuffix(".0").replace('.', ','), ui.speed == v, done { actions.setSpeed(v) })
                 }
             }
-            Sheet.Settings -> Settings(ui, actions, done(host.linkFolder))
+            Sheet.Look -> Appearance(ui, actions)
+            Sheet.Settings -> Settings(ui, actions, done(host.linkFolder)) { go(Sheet.Look) }
         }
     }
 
@@ -154,8 +160,9 @@ private fun TextSize(ui: UiState, actions: Actions) = Row(Modifier.fillMaxWidth(
 }
 
 @Composable
-private fun Settings(ui: UiState, actions: Actions, onLinkFolder: () -> Unit) {
+private fun Settings(ui: UiState, actions: Actions, onLinkFolder: () -> Unit, onLook: () -> Unit) {
     SheetTitle("Réglages")
+    Choice("Apparence", "${ui.look.mode.label}, ${ui.look.palette.label.lowercase()}", onLook)
     if (ui.tracks.isNotEmpty()) Text("${ui.synced} morceaux sur ${ui.tracks.size} ont des paroles synchronisées.", Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp),
         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     if (ui.searchable > 0 && ui.batch == null) Choice("Chercher les paroles manquantes", songs(ui.searchable), actions::searchMissing)
@@ -167,6 +174,38 @@ private fun Settings(ui: UiState, actions: Actions, onLinkFolder: () -> Unit) {
     if (ui.update != null) Choice("Installer la version ${ui.update.version}", "Version actuelle : ${BuildConfig.VERSION_NAME}", actions::installUpdate)
     else Choice("Vérifier maintenant", "Version ${BuildConfig.VERSION_NAME}", actions::checkUpdate)
 }
+
+@Composable
+private fun Appearance(ui: UiState, actions: Actions) {
+    val look = ui.look
+    SheetTitle("Apparence")
+    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp)) {
+        Mode.entries.forEachIndexed { i, m ->
+            SegmentedButton(look.mode == m, { actions.setLook(look.copy(mode = m)) }, SegmentedButtonDefaults.itemShape(i, Mode.entries.size), icon = {}) { Text(m.label, maxLines = 1) }
+        }
+    }
+    Part("Couleur")
+    val cover = rememberTint(rememberArt(ui.current, actions, keep = true))
+    FlowRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).selectableGroup(), maxItemsInEachRow = 5) {
+        Palette.entries.forEach { p -> Swatch(p, look.palette == p, cover, Modifier.weight(1f)) { actions.setLook(look.copy(palette = p)) } }
+    }
+    if (look.palette == Palette.COVER) Text("L'appli prend la couleur du morceau en cours.", Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    SwitchRow("Noir complet", "En mode sombre, le fond devient tout à fait noir.", look.black) { actions.setLook(look.copy(black = it)) }
+}
+
+@Composable
+private fun Swatch(p: Palette, on: Boolean, cover: Color?, modifier: Modifier, onClick: () -> Unit) =
+    Column(modifier.selectable(on, role = Role.RadioButton, onClick = onClick).padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        val seed = p.seed ?: cover.takeIf { p == Palette.COVER }
+        val fill = if (seed != null) remember(seed) { Tones(seed).of(60f, 43f) } else MaterialTheme.colorScheme.surfaceContainerHighest
+        val corner by animateDpAsState(if (on) 14.dp else 24.dp, spring(dampingRatio = .55f, stiffness = 500f), label = "pastille")
+        Box(Modifier.size(48.dp).background(fill, RoundedCornerShape(corner)), Alignment.Center) {
+            val icon = when { on -> Icons.Rounded.Check; p == Palette.COVER -> Icons.Rounded.Album; p == Palette.PHONE -> Icons.Rounded.PhoneAndroid; else -> null }
+            if (icon != null) Icon(icon, null, tint = if (seed != null) Color.White else MaterialTheme.colorScheme.onSurface)
+        }
+        Text(p.label, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 
 @Composable
 private fun SwitchRow(title: String, detail: String, on: Boolean, onChange: (Boolean) -> Unit) =

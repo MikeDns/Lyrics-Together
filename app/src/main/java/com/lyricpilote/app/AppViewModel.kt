@@ -29,6 +29,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), Actions {
     private val prefs = app.getSharedPreferences("reglages", 0)
     private val _ui = MutableStateFlow(UiState(folder = lyrics.folder.label, autoSearch = prefs.getBoolean("auto", true),
         lockLine = prefs.getBoolean(PlaybackService.ON, true), autoUpdate = prefs.getBoolean("maj", true),
+        look = Look(Mode.entries.find { it.name == prefs.getString("mode", null) } ?: Mode.SYSTEM, Palette.entries.find { it.name == prefs.getString("palette", null) } ?: Palette.COVER, prefs.getBoolean("noir", false)),
         textSize = prefs.getInt("taille", 1), sort = Sort.entries[prefs.getInt("tri", 0).coerceIn(Sort.entries.indices)]))
     val ui = _ui.asStateFlow()
     private val _position = MutableStateFlow(0L)
@@ -540,6 +541,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app), Actions {
     override fun setAutoSearch(on: Boolean) {
         prefs.edit { putBoolean("auto", on) }
         _ui.update { it.copy(autoSearch = on) }
+    }
+
+    override fun setLook(look: Look) {
+        prefs.edit { putString("mode", look.mode.name); putString("palette", look.palette.name); putBoolean("noir", look.black) }
+        _ui.update { it.copy(look = look) }
     }
 
     override fun setTextSize(size: Int) { prefs.edit { putInt("taille", size) }; _ui.update { it.copy(textSize = size) } }
