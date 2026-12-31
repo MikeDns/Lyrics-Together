@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "bruit": ["official", "officiel", "lyric", "lyrics", "paroles", "audio", "video", "vidéo", "clip", "visualizer", "visualiser", "hd", "hq", "4k"],
+  "chaines": ["lyric", "lyrics", "paroles", "records", "channel", "playlist", "playlists", "nation", "tv"],
+  "compilations": ["video", "videos", "songs", "hits", "playlist", "mix", "greatest", "best of", "top", "now that", "platinum", "various", "unknown", "youtube", "music", "lyric", "lyrics", "worship", "christian", "null"]
+}

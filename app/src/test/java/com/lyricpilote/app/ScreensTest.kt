@@ -1,0 +1,200 @@
+package com.lyricpilote.app
+
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import com.github.takahirom.roborazzi.captureRoboImage
+import com.github.takahirom.roborazzi.captureScreenRoboImage
+import com.lyricpilote.app.core.Candidate
+import com.lyricpilote.app.core.Lrc
+import com.lyricpilote.app.data.*
+import com.lyricpilote.app.ui.*
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** Actions factices : notent les appels, ne touchent à rien. */
+class FakeActions : Actions {
+    val calls = mutableListOf<String>()
+    private fun log(s: String) { calls += s }
+    /** Pochettes inventées, larges comme une miniature YouTube ; l'album 3 n'en a pas. */
+    override suspend fun artwork(track: Track, large: Boolean): Bitmap? = if (track.albumId == 3L) null else Bitmap.createBitmap(640, 360, Bitmap.Config.ARGB_8888).apply {
+        val c = android.graphics.Canvas(this)
+        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        fun hsv(h: Float, s: Float, v: Float) = android.graphics.Color.HSVToColor(floatArrayOf((h + 360) % 360, s, v))
+        val hue = listOf(18f, 200f, 325f, 0f, 160f)[track.albumId.toInt() % 5]
+        p.shader = android.graphics.LinearGradient(0f, 0f, 0f, 360f, hsv(hue + 210, .55f, .55f), hsv(hue, .7f, .98f), android.graphics.Shader.TileMode.CLAMP)
+        c.drawRect(0f, 0f, 640f, 360f, p); p.shader = null
+        p.color = hsv(hue + 25, .25f, 1f); c.drawCircle(320f, 190f, 78f, p)
+        for (k in 0..2) {
+            p.color = hsv(hue + 200 + k * 12, .6f, .5f - k * .15f)
+            val hill = android.graphics.Path().apply { moveTo(0f, 360f); var x = 0f; while (x <= 640f) { lineTo(x, 235f + k * 38 + 26 * kotlin.math.sin(x / (70f + k * 25) + k * 2 + hue)); x += 8 }; lineTo(640f, 360f); close() }
+            c.drawPath(hill, p)
+        }
+    }
+    override fun setQuery(text: String) = log("query $text"); override fun setSort(sort: Sort) = log("sort $sort"); override fun setFilter(filter: Filter) = log("filter $filter"); override fun open(page: Page?) = log("open $page")
+    override fun play(track: Track, from: List<Track>) = log("play ${track.title} de ${from.size}"); override fun playAll(list: List<Track>, shuffle: Boolean) = log("tout ${list.size} $shuffle"); override fun togglePlay() = log("toggle")
+    override fun next() = log("next"); override fun previous() = log("previous"); override fun seek(ms: Long) = log("seek $ms")
+    override fun toggleShuffle() = log("shuffle"); override fun cycleRepeat() = log("repeat"); override fun expand(open: Boolean) = log("expand $open")
+    override fun searchAgain() = log("again"); override fun shift(deltaMs: Long) = log("shift $deltaMs"); override fun resetShift() = log("reset")
+    override fun confirmTiming() = log("confirm"); override fun searchChoices(text: String) = log("choices $text"); override fun closeChoices() = log("close")
+    override fun pick(candidate: Candidate) = log("pick ${candidate.id}"); override fun paste(text: String) = log("paste $text")
+    override fun saveForOtherPlayers() = log("export"); override fun startTiming() = log("timing"); override fun markLine() = log("mark")
+    override fun undoLine() = log("undo"); override fun finishTiming() = log("finish"); override fun cancelTiming() = log("cancel")
+    override fun searchMissing() = log("missing"); override fun stopBatch() = log("stop"); override fun setAutoSearch(on: Boolean) = log("auto $on"); override fun messageShown() = log("shown")
+    override fun setSpeed(speed: Float) = log("speed $speed"); override fun sleepIn(minutes: Int?) = log("sleep $minutes"); override fun sleepAtEnd() = log("sleep fin")
+    override fun playNext(track: Track) = log("ensuite ${track.title}"); override fun enqueue(track: Track) = log("file ${track.title}"); override fun jumpTo(index: Int) = log("jump $index")
+    override fun moveInQueue(from: Int, to: Int) = log("move $from $to"); override fun removeFromQueue(index: Int) = log("remove $index")
+    override fun toggleFavorite(track: Track) = log("coeur ${track.title}"); override fun createPlaylist(name: String, first: Track?) = log("creer $name ${first?.title}")
+    override fun renamePlaylist(id: Long, name: String) = log("renommer $id $name"); override fun deletePlaylist(id: Long) = log("supprimer $id")
+    override fun addToPlaylist(id: Long, track: Track) = log("ajouter $id ${track.title}"); override fun removeFromPlaylist(id: Long, track: Track) = log("retirer $id ${track.title}")
+    override fun setAutoUpdate(on: Boolean) = log("maj $on"); override fun checkUpdate() = log("verifier"); override fun installUpdate() = log("installer"); override fun setLockLine(on: Boolean) = log("verrou $on"); override fun setTextSize(size: Int) = log("taille $size")
+}
+
+private val demo = """
+[00:02.00]Le matin se lève sur la ville
+[00:06.00]Je marche encore à demi endormi
+[00:10.00]Une chanson me revient, tranquille
+[00:14.00]Et tout le reste attend, ici
+[00:18.00]Alors je chante un peu plus fort
+[00:22.00]La rue répond, la rue s'accorde
+[00:26.00]
+[00:30.00]On avance, on avance encore
+[00:34.00]Chaque pas trouve sa mesure""".trim()
+
+internal fun tracks() = listOf("ALIVE" to "Forrest Frank", "CHRISTMAS MORNING" to "Forrest Frank & JVKE", "God is by My Side" to "Caleb Gordon",
+    "GOOD DAY" to "Forrest Frank", "JUNE GLOOM" to "Forrest Frank, PARTY WAVE", "Lately" to "Forrest Frank, Forrest.", "LEMONADE" to "Forrest Frank & The Figs",
+    "SUNSHINE" to "Forrest Frank", "this is what christmas feels like" to "Forrest Frank & JVKE", "WASTE SOME TIME" to "PARTY WAVE, Forrest Frank", "YAHWEH" to "Forrest Frank, PARTY WAVE")
+    .mapIndexed { i, (t, a) -> Track(i.toLong(), Uri.EMPTY, "$t.m4a", t, a, 180_000L + i * 7000, if (i % 5 == 3) "" else "Album ${i % 5 + 1}", i % 5L, i, if (i < 8) "Music/Download Together" else "Download", i.toLong()) }
+
+internal fun state(): UiState {
+    val t = tracks()
+    val s = t.associate { it.key to LyricStatus.SYNCED } + mapOf(t[1].key to LyricStatus.TO_CHECK, t[4].key to LyricStatus.PLAIN, t[9].key to LyricStatus.MISSING)
+    return UiState(loading = false, tracks = t, statuses = s, current = t[0], playing = true, queueIndex = 0, queue = t.mapIndexed { i, x -> QueueItem(i, x, "${x.id}#1") },
+        lists = Lists(listOf(t[0].key, t[7].key), listOf(Playlist(1, "Route du soir", listOf(t[5].key, t[6].key, t[7].key))), mapOf(t[0].key to 4)),
+        lyrics = LyricsState.Ready(LyricsDoc(LyricsKind.SYNCED, LyricsSource.ONLINE, demo)))
+}
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35])
+abstract class ScreenBase {
+    @get:Rule val rule = createComposeRule()
+    protected val actions = FakeActions()
+    protected val position = mutableLongStateOf(11_000)
+    protected val ui = mutableStateOf(state())
+
+    protected fun show(qualifiers: String, s: UiState, fontScale: Float = 1f) {
+        RuntimeEnvironment.setQualifiers(qualifiers); RuntimeEnvironment.setFontScale(fontScale)
+        ui.value = s
+        rule.setContent { AppTheme { App(ui.value, position, actions, Host(linkFolder = { actions.calls += "folder" })) } }
+        rule.waitForIdle()
+    }
+    protected fun lyrics() { rule.onNodeWithContentDescription("Paroles").performClick(); rule.waitForIdle() }
+    protected fun shot(name: String) = captureScreenRoboImage("build/ecrans/$name.png")
+    protected val phone = "w411dp-h891dp-420dpi"
+}
+
+/** Trois groupes d'écrans, pour les dessiner en parallèle. */
+class Screens1Test : ScreenBase() {
+    @Test fun bibliotheque() { show(phone, state()); shot("01-bibliotheque") }
+    @Test fun lecteurCouche() { show("w891dp-h411dp-land-420dpi", state().copy(expanded = true)); shot("04-couche") }
+    @Test fun tablette() { show("w1280dp-h800dp-land-240dpi", state()); shot("07-tablette") }
+    @Test fun texteSeul() { show(phone, state().copy(expanded = true, lyrics = LyricsState.Ready(LyricsDoc(LyricsKind.PLAIN, LyricsSource.ONLINE, demo.replace(Regex("\\[.*?]"), ""))))); lyrics(); shot("10-texte-seul") }
+    @Test fun choix() {
+        show(phone, state().copy(expanded = true, choices = Choices("Forrest Frank GOOD DAY", results = listOf(
+            Candidate(1, "GOOD DAY", "Forrest Frank", 180_200, demo, demo, false), Candidate(2, "GOOD DAY", "Forrest Frank", 176_000, null, demo, false)))))
+        shot("13-choix"); rule.onNodeWithText("même durée", substring = true).performClick(); assertTrue("pick 1" in actions.calls)
+    }
+    @Test fun `la liste cachee ne reagit pas`() {
+        show(phone, state().copy(expanded = true, lyrics = LyricsState.Loading))
+        rule.onRoot().performTouchInput { click(androidx.compose.ui.geometry.Offset(width / 2f, height * .7f)) }
+        assertTrue(actions.calls.toString(), actions.calls.isEmpty())
+    }
+    @Test fun sansPochette() { val s = state(); show(phone, s.copy(expanded = true, current = s.tracks[8])); shot("16-sans-pochette") }
+    @Test fun recherche() { show(phone, state().copy(page = Page.Search, query = "party")); shot("22-recherche"); rule.onNodeWithText("YAHWEH").performClick(); assertEquals("play YAHWEH de 3", actions.calls.last()) }
+    @Test fun fileAttente() {
+        show(phone, state().copy(expanded = true)); rule.onNodeWithContentDescription("File d'attente").performClick(); rule.waitForIdle(); shot("24-file")
+        rule.onNodeWithContentDescription("Retirer LEMONADE de la file").performClick()
+        val row = with(rule.density) { 60 * density }
+        rule.onNodeWithContentDescription("Déplacer JUNE GLOOM", useUnmergedTree = true).performTouchInput { down(center); repeat(30) { moveBy(androidx.compose.ui.geometry.Offset(0f, row * 2.3f / 30)) }; up() }
+        rule.waitForIdle(); assertEquals(listOf("remove 6", "move 4 6"), actions.calls)
+    }
+}
+
+/** Trois groupes d'écrans, pour les dessiner en parallèle. */
+class Screens2Test : ScreenBase() {
+    @Test fun bibliothequeNuit() { show("w411dp-h891dp-night-420dpi", state()); shot("02-bibliotheque-nuit") }
+    @Test fun petit() { show("w320dp-h568dp-320dpi", state().copy(expanded = true)); shot("05-petit") }
+    @Test fun grosTexte() { show(phone, state().copy(expanded = true, lyrics = LyricsState.Ready(LyricsDoc(LyricsKind.SYNCED, LyricsSource.ONLINE, demo, 1250, true))), 1.6f); shot("08-gros-texte-pochette"); lyrics(); shot("08-gros-texte") }
+    @Test fun introuvable() { show("w360dp-h740dp-320dpi", state().copy(expanded = true, lyrics = LyricsState.Ready(LyricsDoc(LyricsKind.NOT_FOUND, LyricsSource.ONLINE)))); lyrics(); shot("11-introuvable") }
+    @Test fun `gestes du lecteur`() {
+        show(phone, state().copy(expanded = true)); lyrics()
+        rule.onNodeWithText("Une chanson me revient, tranquille").assertIsSelected()
+        position.longValue = 14_500; rule.waitForIdle()
+        rule.onNodeWithText("Et tout le reste attend, ici").assertIsSelected()
+        rule.onNodeWithText("Alors je chante un peu plus fort").performClick()
+        rule.onNodeWithContentDescription("Pause").performClick()
+        assertEquals(listOf("seek 18000", "toggle"), actions.calls)
+    }
+    @Test fun `menu et reglages`() {
+        show(phone, state().copy(expanded = true)); lyrics()
+        rule.onNodeWithContentDescription("Options du morceau").performClick(); rule.waitForIdle(); shot("14-options")
+        rule.onNodeWithText("Paroles et calage").performScrollTo().performClick(); rule.waitForIdle(); shot("30-paroles-et-calage")
+        rule.onNodeWithText("Décaler toutes les paroles").performClick(); rule.waitForIdle(); shot("31-decaler")
+        // Position 11 s, la ligne notée à 14 s est entendue maintenant : tout avance de 3,2 s.
+        rule.onNodeWithText("Et tout le reste attend, ici").performClick(); rule.onNodeWithText("Terminé").performClick(); rule.waitForIdle()
+        assertEquals(listOf("shift -3200"), actions.calls); rule.onNodeWithText("Terminé").assertDoesNotExist()
+    }
+    @Test fun onglets() {
+        show(phone, state())
+        for ((i, t) in listOf("Playlists", "Albums", "Artistes", "Dossiers").withIndex()) { rule.onNodeWithText(t).performClick(); rule.waitForIdle(); shot("${17 + i}-${t.lowercase()}") }
+    }
+    @Test fun optionsMorceau() {
+        show(phone, state()); rule.onNodeWithContentDescription("Options de LEMONADE").performClick(); rule.waitForIdle(); shot("23-options-morceau")
+        rule.onNodeWithText("Ajouter à une playlist").performClick(); rule.waitForIdle()
+        rule.onNodeWithText("Route du soir").performClick(); assertTrue("ajouter 1 LEMONADE" in actions.calls)
+    }
+    @Test fun reglages() { show(phone, state()); rule.onNodeWithContentDescription("Réglages").performClick(); rule.waitForIdle(); shot("25-reglages") }
+}
+
+/** Trois groupes d'écrans, pour les dessiner en parallèle. */
+class Screens3Test : ScreenBase() {
+    @Test fun lecteur() { show(phone, state().copy(expanded = true)); shot("03-lecteur") }
+    @Test fun pliant() { show("w673dp-h841dp-320dpi", state().copy(expanded = true)); shot("06-pliant") }
+    @Test fun calage() { show(phone, state().copy(expanded = true, timing = Timing(Lrc.parse(demo).map { it.text }.filter { it.isNotEmpty() }, listOf(2000, 6000)))); shot("09-calage") }
+    @Test fun autorisation() { show(phone, UiState(permission = false, loading = false)); shot("12-autorisation") }
+    @Test fun `la ligne suit la lecture meme loin dans le morceau`() {
+        val long = (0 until 80).joinToString("\n") { "[%02d:%02d.00]Ligne numéro %d".format(it * 3 / 60, it * 3 % 60, it) }
+        show(phone, state().copy(expanded = true, lyrics = LyricsState.Ready(LyricsDoc(LyricsKind.SYNCED, LyricsSource.ONLINE, long)))); lyrics()
+        position.longValue = 60 * 3000L + 100; rule.waitForIdle()
+        rule.onNodeWithText("Ligne numéro 60").assertIsDisplayed().assertIsSelected()
+    }
+    @Test fun paroles() { show(phone, state().copy(expanded = true)); lyrics(); shot("15-paroles") }
+    @Test fun album() { show(phone, state().copy(page = Page.Album("album1|forrestfrank"))); shot("21-album") }
+    @Test fun nouvellePlaylist() {
+        show(phone, state()); rule.onNodeWithText("Playlists").performClick(); rule.waitForIdle()
+        rule.onNodeWithText("Nouvelle playlist").performClick(); rule.waitForIdle(); shot("29-nouvelle-playlist")
+        rule.onNodeWithText("Enregistrer").assertIsNotEnabled()
+        rule.onNode(hasSetTextAction()).performTextInput("Matin"); rule.onNodeWithText("Enregistrer").performClick()
+        assertTrue("creer Matin null" in actions.calls)
+    }
+    @Test fun `tablette cote a cote`() {
+        show("w1280dp-h800dp-land-240dpi", state()); rule.onNodeWithText("LEMONADE").performClick(); lyrics(); shot("26-tablette-paroles")
+        assertEquals(listOf("play LEMONADE de 11"), actions.calls); rule.onNodeWithContentDescription("Revenir à la liste").assertDoesNotExist()
+    }
+    @Test fun artiste() { show(phone, state().copy(page = Page.Artist("partywave"))); shot("27-artiste"); rule.onNodeWithText("Forrest Frank (3)").performClick(); assertEquals("open Artist(key=forrestfrank)", actions.calls.last()) }
+    @Test fun tri() { show(phone, state()); rule.onNodeWithContentDescription("Trier et filtrer").performClick(); rule.waitForIdle(); shot("28-tri"); rule.onNodeWithText("À plusieurs artistes").performClick(); assertTrue("filter DUETS" in actions.calls) }
+    @Test fun miseAJour() {
+        show(phone, state().copy(update = Update("0.4.0"))); shot("32-mise-a-jour"); rule.onNodeWithText("Installer").performClick(); assertEquals("installer", actions.calls.last())
+        ui.value = ui.value.copy(update = Update("0.4.0", .4f)); rule.waitForIdle(); rule.onNodeWithText("Téléchargement de la version 0.4.0").assertExists()
+    }
+}
