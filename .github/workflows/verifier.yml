@@ -28,7 +28,7 @@ jobs:
     permissions: { contents: write, pull-requests: write }
     steps:
       - id: maj
-        uses: dependabot/fetch-metadata@v2
+        uses: dependabot/fetch-metadata@v3
       - if: steps.maj.outputs.update-type != 'version-update:semver-major'
         run: gh pr merge --squash "$PR"
         env:
