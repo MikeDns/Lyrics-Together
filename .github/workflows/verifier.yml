@@ -17,7 +17,7 @@ jobs:
       # La compilation échoue si une bibliothèque abandonne Android 5 : c'est voulu.
       - run: ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleRelease --console=plain
       # Non signée : seule la clé gardée sur le PC permet de la publier (outils/publier.ps1).
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with: { name: appli-non-signee, path: app/build/outputs/apk/release/app-release-unsigned.apk, retention-days: 30, if-no-files-found: error }
 
   # Une nouvelle version de bibliothèque entre seule si tout passe, sauf changement majeur.
