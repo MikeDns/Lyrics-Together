@@ -1,7 +1,17 @@
 package com.lyricpilote.app.ui
 
 import android.graphics.Bitmap
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -27,11 +37,11 @@ import com.lyricpilote.app.data.Track
 class Host(val askPermission: () -> Unit = {}, val linkFolder: () -> Unit = {}, val equalizer: () -> Unit = {}, val share: (Track) -> Unit = {})
 
 @Composable
-fun rememberArt(track: Track?, actions: Actions, large: Boolean = false): Bitmap? {
+fun rememberArt(track: Track?, actions: Actions, large: Boolean = false, keep: Boolean = large): Bitmap? {
     var art by remember { mutableStateOf<Pair<Long, Bitmap?>?>(null) }
     LaunchedEffect(track?.id) { art = track?.let { it.id to actions.artwork(it, large) } }
     // En grand, l'ancienne pochette reste jusqu'à l'arrivée de la suivante ; en liste, jamais celle d'un autre.
-    return art?.takeIf { large || it.first == track?.id }?.second
+    return art?.takeIf { keep || it.first == track?.id }?.second
 }
 
 @Composable
@@ -59,6 +69,29 @@ fun rememberTint(art: Bitmap?): Color? = remember(art) {
     }
     val best = sums.maxBy { it[0] }
     if (best[0] < 4f) null else Color((best[1] / best[0]).toInt(), (best[2] / best[0]).toInt(), (best[3] / best[0]).toInt())
+}
+
+/** Cède sous le doigt, puis reprend sa place. */
+@Composable
+fun Modifier.yields(source: InteractionSource, to: Float = .95f): Modifier {
+    val pressed by source.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) to else 1f, spring(dampingRatio = .55f, stiffness = 700f), label = "appui")
+    return graphicsLayer { scaleX = scale; scaleY = scale }
+}
+
+/** Trois barres qui bougent pendant la lecture et se posent en pause. */
+@Composable
+fun Bars(playing: Boolean, color: Color, modifier: Modifier = Modifier) {
+    val beat = if (playing) rememberInfiniteTransition(label = "barres").run {
+        listOf(520, 380, 640).mapIndexed { i, ms -> animateFloat(.3f + i * .1f, 1f - i * .08f, infiniteRepeatable(tween(ms, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "barre") }
+    } else null
+    Canvas(modifier.size(20.dp).padding(2.dp).semantics { contentDescription = if (playing) "En lecture" else "En pause" }) {
+        val w = size.width / 4.6f
+        for (i in 0..2) {
+            val h = size.height * (beat?.get(i)?.value ?: .28f)
+            drawRoundRect(color, Offset(i * w * 1.8f, size.height - h), Size(w, h), CornerRadius(w / 2))
+        }
+    }
 }
 
 fun clock(ms: Long): String {

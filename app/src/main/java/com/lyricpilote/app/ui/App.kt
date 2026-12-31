@@ -3,9 +3,15 @@ package com.lyricpilote.app.ui
 import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -30,6 +36,7 @@ sealed interface Sheet {
     data object SleepTimer : Sheet
     data object Speed : Sheet
     data object Settings : Sheet
+    data object Look : Sheet
 }
 
 /** Boîte de saisie : nouvelle playlist, nouveau nom, ou paroles à coller. */
@@ -62,8 +69,18 @@ fun App(ui: UiState, position: State<Long>, actions: Actions, host: Host) {
             }
         } else {
         LibraryScreen(ui, position, actions, host, { sheet = it }, { ask = it }, if (open) Modifier.fillMaxSize().clearAndSetSemantics {} else Modifier.fillMaxSize())
-        AnimatedVisibility(open, enter = slideInVertically { it }, exit = slideOutVertically { it }) {
-            PlayerScreen(ui, position, actions, { sheet = it }, Modifier.fillMaxSize(), false, adjusting) { adjusting = it }
+        var pull by remember { mutableFloatStateOf(0f) }
+        LaunchedEffect(open) { if (open) pull = 0f }
+        val height = constraints.maxHeight
+        AnimatedVisibility(open, enter = slideInVertically(spring(dampingRatio = .9f, stiffness = 380f)) { it }, exit = slideOutVertically(tween(260)) { it }) {
+            // Le lecteur suit le doigt ; lâché assez bas, ou d'un geste vif, il se range.
+            PlayerScreen(ui, position, actions, { sheet = it }, Modifier.fillMaxSize().graphicsLayer {
+                translationY = pull
+                if (pull > 0f) { shape = RoundedCornerShape(28.dp); clip = true }
+            }.draggable(rememberDraggableState { pull = (pull + it).coerceAtLeast(0f) }, Orientation.Vertical, onDragStopped = { speed ->
+                if (pull > height * .22f || speed > 2200f && pull > 0f) actions.expand(false)
+                else animate(pull, 0f, animationSpec = spring(dampingRatio = .8f, stiffness = 500f)) { v, _ -> pull = v }
+            }), false, adjusting) { adjusting = it }
         }
         }
         SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(bottom = 72.dp))
@@ -77,7 +94,7 @@ fun App(ui: UiState, position: State<Long>, actions: Actions, host: Host) {
 @Composable
 private fun StatusBarIcons(light: Boolean) {
     val view = LocalView.current
-    val dark = isSystemInDarkTheme()
+    val dark = LocalDark.current
     LaunchedEffect(light, dark) {
         val window = (view.context as? Activity)?.window ?: return@LaunchedEffect
         WindowCompat.getInsetsController(window, view).run { isAppearanceLightStatusBars = !light && !dark; isAppearanceLightNavigationBars = !light && !dark }

@@ -42,7 +42,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             val ui by vm.ui.collectAsStateWithLifecycle()
             val position = vm.position.collectAsStateWithLifecycle()
-            AppTheme { App(ui, position, vm, host) }
+            AppTheme(ui, vm) { App(ui, position, vm, host) }
         }
     }
 

@@ -1,6 +1,18 @@
 package com.lyricpilote.app.ui
 
+import androidx.compose.animation.*
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -49,34 +61,23 @@ fun LibraryScreen(
     ui: UiState, position: State<Long>, actions: Actions, host: Host, onSheet: (Sheet) -> Unit, onAsk: (Ask) -> Unit, modifier: Modifier, docked: Boolean = false,
 ) = Column(modifier.background(MaterialTheme.colorScheme.background)) {
     val pager = rememberPagerState(Tab.TRACKS.ordinal) { Tab.entries.size }
-    val tinted = ui.permission && ui.page != null && ui.page != Page.Search
-    Column(Modifier.weight(1f).windowInsetsPadding(WindowInsets.safeDrawing.only(if (tinted) WindowInsetsSides.Horizontal else WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
-        when {
-            !ui.permission -> PermissionNeeded(host.askPermission)
-            ui.page == Page.Search -> SearchPage(ui, actions, onSheet)
-            ui.page != null -> GroupPage(ui, ui.group(ui.page), actions, onSheet)
-            else -> {
-                Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Lyrics Together", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                    IconButton({ actions.open(Page.Search) }) { Icon(Icons.Rounded.Search, "Chercher") }
-                    IconButton({ onSheet(Sheet.Settings) }) { Icon(Icons.Rounded.MoreVert, "Réglages") }
-                }
-                val scope = rememberCoroutineScope()
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup().padding(horizontal = 8.dp)) {
-                    Tab.entries.forEachIndexed { i, t -> TabLabel(t.label, pager.currentPage == i) { scope.launch { pager.animateScrollToPage(i) } } }
-                }
-                HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-                ui.update?.let { UpdateRow(it, actions) }
-                ui.batch?.let { BatchRow(it, actions) }
-                if (ui.loading) CircularProgressIndicator(Modifier.padding(24.dp).size(28.dp))
-                else HorizontalPager(pager, Modifier.weight(1f)) { i ->
-                    when (Tab.entries[i]) {
-                        Tab.PLAYLISTS -> Playlists(ui, actions, onSheet, onAsk)
-                        Tab.TRACKS -> AllTracks(ui, actions, onSheet)
-                        Tab.ALBUMS -> Grid(ui.albums, actions, ui.albumSearch) { listOf(it.detail, songs(it.tracks.size)).filter(String::isNotEmpty).joinToString(", ") }
-                        Tab.ARTISTS -> Groups(ui.artists, actions, round = true) { songs(it.tracks.size) }
-                        Tab.FOLDERS -> Groups(ui.folders, actions) { "${songs(it.tracks.size)}, ${it.detail}" }
-                    }
+    val places = rememberSaveableStateHolder()
+    if (!ui.permission) Box(Modifier.weight(1f).windowInsetsPadding(WindowInsets.safeDrawing)) { PermissionNeeded(host.askPermission) }
+    else AnimatedContent(ui.page, Modifier.weight(1f), transitionSpec = {
+        // On avance vers la droite en entrant dans une page, on revient par la gauche.
+        val way = if (targetState == null) -1 else 1
+        (slideInHorizontally(tween(280)) { way * it / 10 } + fadeIn(tween(220, 60))) togetherWith (slideOutHorizontally(tween(280)) { -way * it / 10 } + fadeOut(tween(120)))
+    }, label = "page") { page ->
+        // Au retour, chaque liste se retrouve là où on l'avait laissée.
+        places.SaveableStateProvider(page?.toString() ?: "accueil") {
+            val tinted = page != null && page != Page.Search
+            val glow = MaterialTheme.colorScheme.primary.copy(alpha = if (LocalDark.current) .22f else .16f)
+            Column(Modifier.fillMaxSize().then(if (page == null) Modifier.drawBehind { drawRect(Brush.verticalGradient(listOf(glow, Color.Transparent), endY = 260.dp.toPx())) } else Modifier)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(if (tinted) WindowInsetsSides.Horizontal else WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
+                when (page) {
+                    Page.Search -> SearchPage(ui, actions, onSheet)
+                    null -> Home(ui, actions, pager, onSheet, onAsk)
+                    else -> GroupPage(ui, ui.group(page), actions, onSheet)
                 }
             }
         }
@@ -84,13 +85,43 @@ fun LibraryScreen(
     if (ui.current != null && !docked) MiniPlayer(ui, position, actions) else Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
 }
 
+@Composable
+private fun ColumnScope.Home(ui: UiState, actions: Actions, pager: PagerState, onSheet: (Sheet) -> Unit, onAsk: (Ask) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Lyrics Together", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        IconButton({ actions.open(Page.Search) }) { Icon(Icons.Rounded.Search, "Chercher") }
+        IconButton({ onSheet(Sheet.Settings) }) { Icon(Icons.Rounded.MoreVert, "Réglages") }
+    }
+    val scope = rememberCoroutineScope()
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup().padding(horizontal = 8.dp)) {
+        Tab.entries.forEachIndexed { i, t -> TabLabel(t.label, pager.targetPage == i) { scope.launch { pager.animateScrollToPage(i) } } }
+    }
+    ui.update?.let { UpdateRow(it, actions) }
+    ui.batch?.let { BatchRow(it, actions) }
+    if (ui.loading) CircularProgressIndicator(Modifier.padding(24.dp).size(28.dp))
+    else HorizontalPager(pager, Modifier.weight(1f)) { i ->
+        when (Tab.entries[i]) {
+            Tab.PLAYLISTS -> Playlists(ui, actions, onSheet, onAsk)
+            Tab.TRACKS -> AllTracks(ui, actions, onSheet)
+            Tab.ALBUMS -> Grid(ui.albums, actions, ui.albumSearch) { listOf(it.detail, songs(it.tracks.size)).filter(String::isNotEmpty).joinToString(", ") }
+            Tab.ARTISTS -> Groups(ui.artists, actions, round = true) { songs(it.tracks.size) }
+            Tab.FOLDERS -> Groups(ui.folders, actions) { "${songs(it.tracks.size)}, ${it.detail}" }
+        }
+    }
+}
+
 /** Plus serré que l'onglet de Material, dont les marges poussent « Dossiers » hors de l'écran. */
 @Composable
-private fun TabLabel(text: String, on: Boolean, onClick: () -> Unit) = Column(
-    Modifier.width(IntrinsicSize.Max).heightIn(min = 48.dp).selectable(on, role = Role.Tab, onClick = onClick).padding(horizontal = 11.dp),
-) {
-    Text(text, Modifier.padding(top = 14.dp, bottom = 11.dp), if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.titleSmall, maxLines = 1)
-    Box(Modifier.fillMaxWidth().height(3.dp).background(if (on) MaterialTheme.colorScheme.primary else Color.Transparent))
+private fun TabLabel(text: String, on: Boolean, onClick: () -> Unit) {
+    // Avec un grand texte, les onglets débordent : celui qu'on ouvre vient à l'écran.
+    val view = remember { BringIntoViewRequester() }
+    LaunchedEffect(on) { if (on) view.bringIntoView() }
+    Column(Modifier.bringIntoViewRequester(view).width(IntrinsicSize.Max).heightIn(min = 48.dp).selectable(on, role = Role.Tab, onClick = onClick).padding(horizontal = 11.dp)) {
+        val ink by animateColorAsState(if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, label = "onglet")
+        val width by animateFloatAsState(if (on) 1f else 0f, spring(dampingRatio = .7f, stiffness = 500f), label = "trait")
+        Text(text, Modifier.padding(top = 14.dp, bottom = 8.dp), ink, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+        Box(Modifier.fillMaxWidth().height(3.dp).graphicsLayer { scaleX = width }.background(MaterialTheme.colorScheme.primary, CircleShape))
+    }
 }
 
 @Composable
@@ -118,18 +149,19 @@ private fun PlayButtons(list: List<Track>, actions: Actions) {
 }
 
 private fun LazyListScope.trackRows(ui: UiState, list: List<Track>, actions: Actions, onSheet: (Sheet) -> Unit, playlist: Long? = null) =
-    items(list, key = { it.id }) { t -> TrackRow(t, t.id == ui.current?.id, ui.playing, actions, { actions.play(t, list) }) { onSheet(Sheet.OfTrack(t, playlist)) } }
+    items(list, key = { it.id }) { t -> TrackRow(Modifier.animateItem(), t, t.id == ui.current?.id, ui.playing, actions, { actions.play(t, list) }) { onSheet(Sheet.OfTrack(t, playlist)) } }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun TrackRow(track: Track, current: Boolean, playing: Boolean, actions: Actions, onClick: () -> Unit, onMore: () -> Unit) = Row(
-    Modifier.fillMaxWidth().combinedClickable(onClickLabel = "Écouter", onLongClickLabel = "Options", onLongClick = onMore, onClick = onClick)
+private fun TrackRow(modifier: Modifier, track: Track, current: Boolean, playing: Boolean, actions: Actions, onClick: () -> Unit, onMore: () -> Unit) = Row(
+    modifier.fillMaxWidth().background(animateColorAsState(if (current) MaterialTheme.colorScheme.primary.copy(alpha = .1f) else Color.Transparent, label = "ligne").value)
+        .combinedClickable(onClickLabel = "Écouter", onLongClickLabel = "Options", onLongClick = onMore, onClick = onClick)
         .padding(start = 20.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
     verticalAlignment = Alignment.CenterVertically,
 ) {
     Cover(track, actions, 48.dp)
     TwoLines(track.title, track.artist.ifEmpty { "Artiste inconnu" }, Modifier.weight(1f).padding(start = 14.dp), if (current) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
-    if (current) Icon(if (playing) Icons.Rounded.GraphicEq else Icons.Rounded.Pause, if (playing) "En lecture" else "En pause", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+    if (current) Bars(playing, MaterialTheme.colorScheme.primary)
     IconButton(onMore) { Icon(Icons.Rounded.MoreVert, "Options de ${track.title}", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
 }
 
@@ -151,10 +183,11 @@ private fun Grid(groups: List<Group>, actions: Actions, search: Batch?, detail: 
             Text("Recherche des albums : ${search.done} sur ${search.total}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         gridItems(groups, key = { it.page.toString() }) { g ->
-            Column(Modifier.clip(RoundedCornerShape(12.dp)).clickable { actions.open(g.page) }) {
-                CoverBox(rememberArt(g.tracks.firstOrNull(), actions), Modifier.fillMaxWidth().aspectRatio(1f), RoundedCornerShape(12.dp))
-                Text(g.title, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(detail(g), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val touch = remember { MutableInteractionSource() }
+            Column(Modifier.yields(touch).clip(RoundedCornerShape(16.dp)).clickable(touch, LocalIndication.current) { actions.open(g.page) }) {
+                CoverBox(rememberArt(g.tracks.firstOrNull(), actions), Modifier.fillMaxWidth().aspectRatio(1f), RoundedCornerShape(16.dp))
+                Text(g.title, Modifier.padding(start = 4.dp, end = 4.dp, top = 8.dp), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(detail(g), Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -300,13 +333,13 @@ private fun MiniPlayer(ui: UiState, position: State<Long>, actions: Actions) {
     val track = ui.current ?: return
     val doc = (ui.lyrics as? LyricsState.Ready)?.doc?.takeIf { it.kind == LyricsKind.SYNCED }
     val line by remember(doc) { derivedStateOf { doc?.lines?.getOrNull(Lrc.activeIndex(doc.lines, position.value, doc.offsetMs))?.text?.ifBlank { null } } }
-    val art = rememberArt(track, actions)
-    val base = MaterialTheme.colorScheme.surfaceContainerHigh
-    val ground = rememberTint(art)?.copy(alpha = .28f)?.compositeOver(base) ?: base
+    val art = rememberArt(track, actions, keep = true)
+    val base = (if (ui.look.palette == Palette.COVER) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.secondaryContainer)
+    val ground by animateColorAsState(rememberTint(art).takeIf { ui.look.palette == Palette.COVER }?.copy(alpha = .28f)?.compositeOver(base) ?: base, tween(700), label = "fond")
     Column(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)).padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 8.dp)
         .clip(RoundedCornerShape(16.dp)).background(ground).clickable(onClickLabel = "Ouvrir le lecteur") { actions.expand(true) }) {
         Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            CoverBox(art, Modifier.size(46.dp), RoundedCornerShape(10.dp))
+            Crossfade(art, animationSpec = tween(350), label = "pochette") { CoverBox(it, Modifier.size(46.dp), RoundedCornerShape(10.dp)) }
             TwoLines(track.title, line ?: track.artist, Modifier.weight(1f).padding(horizontal = 12.dp))
             IconButton(actions::togglePlay) { Icon(if (ui.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (ui.playing) "Pause" else "Lecture", Modifier.size(30.dp)) }
             IconButton(actions::next) { Icon(Icons.Rounded.SkipNext, "Morceau suivant", Modifier.size(28.dp)) }

@@ -56,7 +56,7 @@ class FakeActions : Actions {
     override fun toggleFavorite(track: Track) = log("coeur ${track.title}"); override fun createPlaylist(name: String, first: Track?) = log("creer $name ${first?.title}")
     override fun renamePlaylist(id: Long, name: String) = log("renommer $id $name"); override fun deletePlaylist(id: Long) = log("supprimer $id")
     override fun addToPlaylist(id: Long, track: Track) = log("ajouter $id ${track.title}"); override fun removeFromPlaylist(id: Long, track: Track) = log("retirer $id ${track.title}")
-    override fun setAutoUpdate(on: Boolean) = log("maj $on"); override fun checkUpdate() = log("verifier"); override fun installUpdate() = log("installer"); override fun setLockLine(on: Boolean) = log("verrou $on"); override fun setTextSize(size: Int) = log("taille $size")
+    override fun setAutoUpdate(on: Boolean) = log("maj $on"); override fun checkUpdate() = log("verifier"); override fun installUpdate() = log("installer"); override fun setLockLine(on: Boolean) = log("verrou $on"); override fun setLook(look: Look) = log("look ${look.mode} ${look.palette} ${look.black}"); override fun setTextSize(size: Int) = log("taille $size")
 }
 
 private val demo = """
@@ -95,7 +95,7 @@ abstract class ScreenBase {
     protected fun show(qualifiers: String, s: UiState, fontScale: Float = 1f) {
         RuntimeEnvironment.setQualifiers(qualifiers); RuntimeEnvironment.setFontScale(fontScale)
         ui.value = s
-        rule.setContent { AppTheme { App(ui.value, position, actions, Host(linkFolder = { actions.calls += "folder" })) } }
+        rule.setContent { AppTheme(ui.value, actions) { App(ui.value, position, actions, Host(linkFolder = { actions.calls += "folder" })) } }
         rule.waitForIdle()
     }
     protected fun lyrics() { rule.onNodeWithContentDescription("Paroles").performClick(); rule.waitForIdle() }
@@ -194,7 +194,49 @@ class Screens3Test : ScreenBase() {
     @Test fun artiste() { show(phone, state().copy(page = Page.Artist("partywave"))); shot("27-artiste"); rule.onNodeWithText("Forrest Frank (3)").performClick(); assertEquals("open Artist(key=forrestfrank)", actions.calls.last()) }
     @Test fun tri() { show(phone, state()); rule.onNodeWithContentDescription("Trier et filtrer").performClick(); rule.waitForIdle(); shot("28-tri"); rule.onNodeWithText("À plusieurs artistes").performClick(); assertTrue("filter DUETS" in actions.calls) }
     @Test fun miseAJour() {
-        show(phone, state().copy(update = Update("0.4.0"))); shot("32-mise-a-jour"); rule.onNodeWithText("Installer").performClick(); assertEquals("installer", actions.calls.last())
-        ui.value = ui.value.copy(update = Update("0.4.0", .4f)); rule.waitForIdle(); rule.onNodeWithText("Téléchargement de la version 0.4.0").assertExists()
+        show(phone, state().copy(update = Update("9.9.0"))); shot("32-mise-a-jour"); rule.onNodeWithText("Installer").performClick(); assertEquals("installer", actions.calls.last())
+        ui.value = ui.value.copy(update = Update("9.9.0", .4f)); rule.waitForIdle(); rule.onNodeWithText("Téléchargement de la version 9.9.0").assertExists()
+    }
+    @Test fun apparence() {
+        show(phone, state()); rule.onNodeWithContentDescription("Réglages").performClick(); rule.onNodeWithText("Apparence").performClick(); rule.waitForIdle(); shot("33-apparence")
+        rule.onNodeWithText("Corail").performClick(); assertEquals("look SYSTEM CORAL false", actions.calls.last())
+        rule.onNodeWithText("Sombre").performClick(); assertEquals("look DARK COVER false", actions.calls.last())
+    }
+    @Test fun couleurs() {
+        show(phone, state().copy(look = Look(Mode.DARK, Palette.CORAL), page = null)); shot("34-corail-sombre")
+        ui.value = ui.value.copy(look = Look(Mode.LIGHT, Palette.FOREST)); rule.waitForIdle(); shot("35-foret-clair")
+        ui.value = ui.value.copy(look = Look(Mode.DARK, Palette.COVER, true), current = tracks()[1]); rule.waitForIdle(); shot("36-pochette-noir")
+        ui.value = ui.value.copy(expanded = true, playing = false, look = Look()); rule.waitForIdle(); shot("37-lecteur-pause")
+    }
+    @Test fun `glisser la pochette et ranger le lecteur`() {
+        show(phone, state().copy(expanded = true))
+        rule.onNodeWithContentDescription("Pochette").performTouchInput { swipeLeft() }; rule.waitForIdle(); assertEquals(listOf("next"), actions.calls)
+        rule.onNodeWithContentDescription("Pochette").performTouchInput { swipeRight() }; rule.waitForIdle(); assertEquals("previous", actions.calls.last())
+        rule.onNodeWithContentDescription("Pochette").performTouchInput { swipeDown(startY = top, endY = top + 60f, durationMillis = 600) }; rule.waitForIdle(); assertEquals(2, actions.calls.size)
+        rule.onNodeWithContentDescription("Pochette").performTouchInput { swipeDown() }; rule.waitForIdle(); assertEquals("expand false", actions.calls.last())
+    }
+}
+
+class TabsTest : ScreenBase() {
+    @Test fun `l'onglet ouvert reste visible avec un grand texte`() {
+        show("w360dp-h780dp-480dpi", state(), 1.15f); rule.onNodeWithText("Dossiers").performScrollTo().performClick(); rule.waitForIdle(); shot("38-onglets")
+        val b = rule.onNodeWithText("Dossiers").assertIsSelected().getBoundsInRoot(); assertTrue("$b", b.right.value <= 360f)
+    }
+}
+
+/** Sur toutes les teintes possibles, le texte garde le contraste demandé par les règles d'accessibilité. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class ColorsTest {
+    @Test fun lisible() {
+        val seeds = Palette.entries.mapNotNull { it.seed } + (0 until 360 step 15).flatMap { h -> listOf(.3f, 1f).map { s -> androidx.compose.ui.graphics.Color.hsv(h.toFloat(), s, .8f) } }
+        fun check(name: String, a: androidx.compose.ui.graphics.Color, b: androidx.compose.ui.graphics.Color) {
+            val r = androidx.core.graphics.ColorUtils.calculateContrast(android.graphics.Color.valueOf(a.red, a.green, a.blue).toArgb(), android.graphics.Color.valueOf(b.red, b.green, b.blue).toArgb())
+            assertTrue("$name : $r", r >= 4.5)
+        }
+        for (seed in seeds) for (dark in listOf(true, false)) for (black in listOf(true, false)) schemeOf(seed, dark, black).run {
+            check("titre", onSurface, surface); check("détail", onSurfaceVariant, surface); check("détail sur menu", onSurfaceVariant, surfaceContainerHighest)
+            check("accent", primary, surface); check("accent sur menu", primary, surfaceContainerLow); check("bouton", onPrimary, primary); check("tuile", onSecondaryContainer, secondaryContainer)
+        }
     }
 }

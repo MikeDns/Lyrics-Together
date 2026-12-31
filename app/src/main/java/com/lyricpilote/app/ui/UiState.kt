@@ -56,7 +56,7 @@ data class UiState(
     val queue: List<QueueItem> = emptyList(), val queueIndex: Int = -1, val speed: Float = 1f, val sleep: Sleep? = null,
     val lyrics: LyricsState = LyricsState.Loading, val expanded: Boolean = false,
     val choices: Choices? = null, val timing: Timing? = null,
-    val batch: Batch? = null, val folder: String? = null, val autoSearch: Boolean = true, val lockLine: Boolean = true, val autoUpdate: Boolean = true, val update: Update? = null, val textSize: Int = 1, val message: String? = null,
+    val batch: Batch? = null, val folder: String? = null, val autoSearch: Boolean = true, val lockLine: Boolean = true, val autoUpdate: Boolean = true, val update: Update? = null, val textSize: Int = 1, val look: Look = Look(), val message: String? = null,
 ) {
     fun status(t: Track) = statuses[t.key] ?: LyricStatus.UNKNOWN
     /** L'album du fichier, sinon celui retrouvé avec les paroles. */
@@ -137,5 +137,5 @@ interface Actions {
     fun searchChoices(text: String); fun closeChoices(); fun pick(candidate: Candidate); fun paste(text: String)
     fun saveForOtherPlayers()
     fun startTiming(); fun markLine(); fun undoLine(); fun finishTiming(); fun cancelTiming()
-    fun searchMissing(); fun stopBatch(); fun setAutoSearch(on: Boolean); fun setLockLine(on: Boolean); fun setAutoUpdate(on: Boolean); fun checkUpdate(); fun installUpdate(); fun setTextSize(size: Int); fun messageShown()
+    fun searchMissing(); fun stopBatch(); fun setAutoSearch(on: Boolean); fun setLockLine(on: Boolean); fun setAutoUpdate(on: Boolean); fun checkUpdate(); fun installUpdate(); fun setTextSize(size: Int); fun setLook(look: Look); fun messageShown()
 }
