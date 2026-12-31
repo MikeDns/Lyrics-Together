@@ -11,6 +11,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 class MusicLibrary(private val context: Context) {
+    /** À la racine d'une carte mémoire, Android donne son numéro comme album. */
+    private val cardName = Regex("[0-9A-F]{4}-[0-9A-F]{4}")
     private val notMusic = Regex("/(recordings?|call|voicemail|voice recorder|whatsapp[^/]*|ringtones|notifications|alarms)/", RegexOption.IGNORE_CASE)
 
     private val storage = Regex("^/storage/(emulated/\\d+|[^/]+)/?")
@@ -33,7 +35,7 @@ class MusicLibrary(private val context: Context) {
                 val id = c.getLong(0)
                 val folder = path.substringBeforeLast('/', "").replace(storage, "")
                 found += Track(id, ContentUris.withAppendedId(base, id), file, name.title, name.artist, c.getLong(4),
-                    c.getString(6).orEmpty().takeUnless { it == "<unknown>" || it == folder.substringAfterLast('/') }.orEmpty(), c.getLong(7), c.getInt(8),
+                    c.getString(6).orEmpty().takeUnless { it == "<unknown>" || cardName.matches(it) || it == folder.substringAfterLast('/') }.orEmpty(), c.getLong(7), c.getInt(8),
                     folder, c.getLong(9))
             }
         }

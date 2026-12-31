@@ -1,6 +1,7 @@
 package com.lyricpilote.app
 
 import android.app.Application
+import android.content.Intent
 import android.content.ComponentName
 import android.graphics.Bitmap
 import android.net.Uri
@@ -35,6 +36,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app), Actions {
     private val _position = MutableStateFlow(0L)
     val position = _position.asStateFlow()
 
+    private val reports = Reports(app).apply { watch() }
+    private var shareJob: Job? = null
     private var controller: MediaController? = null
     private var lyricsJob: Job? = null
     private var batchJob: Job? = null
@@ -57,19 +60,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app), Actions {
     private val updates = Updates(app).apply { loadRules() }
     private var release: Release? = null
     private var updateJob: Job? = null
+    private var lastCheck = 0L
 
-    /** Au plus toutes les douze heures. Sans réseau, on réessaiera à la prochaine ouverture. */
+    /** À chaque retour dans l'appli, au plus une fois par heure. Sans réseau, on réessaiera la fois suivante. */
     private suspend fun autoCheck() {
         val now = System.currentTimeMillis()
-        if (!_ui.value.autoUpdate || now - prefs.getLong("majVue", 0) in 0 until 12 * 3_600_000L) return
+        if (!_ui.value.autoUpdate || now - lastCheck in 0 until HOUR) return
         try {
             if (updates.refreshRules()) refresh()
             offer(updates.latest())
-            prefs.edit { putLong("majVue", now) }
+            lastCheck = now
+            val later = prefs.getString("majPlusTard", null) == release?.version && now - prefs.getLong("majPlusTardLe", 0) in 0 until 48 * HOUR
+            if (release != null && !later) _ui.update { it.copy(offer = true) }
         } catch (_: IOException) { }
     }
 
-    private fun offer(r: Release?) { release = r; _ui.update { it.copy(update = r?.let { x -> Update(x.version) }) } }
+    private fun offer(r: Release?) { release = r; _ui.update { it.copy(update = r?.let(::shown)) } }
 
     override fun setAutoUpdate(on: Boolean) { prefs.edit { putBoolean("maj", on) }; _ui.update { it.copy(autoUpdate = on) } }
 
@@ -79,26 +85,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app), Actions {
             try {
                 if (updates.refreshRules()) refresh()
                 offer(updates.latest())
-                say(release?.let { "La version ${it.version} est disponible." } ?: "L'appli est à jour.")
+                if (release != null) _ui.update { it.copy(offer = true) } else say("L'appli est à jour.")
             } catch (_: IOException) { say("Impossible de vérifier : pas de réponse de GitHub.") }
         }
     }
+
+    private fun shown(r: Release, progress: Float? = null) = Update(r.version, progress, r.news, r.size)
+    override fun offerShown() = _ui.update { it.copy(offer = false) }
+    override fun laterUpdate() = prefs.edit { putString("majPlusTard", release?.version); putLong("majPlusTardLe", System.currentTimeMillis()) }
+    fun resumed() { viewModelScope.launch { autoCheck() } }
 
     override fun installUpdate() {
         val r = release ?: return
         if (updateJob?.isActive == true) return
         updateJob = viewModelScope.launch {
             try {
-                _ui.update { it.copy(update = Update(r.version, 0f)) }
-                val apk = updates.download(r) { p -> _ui.update { it.copy(update = Update(r.version, p)) } }
+                _ui.update { it.copy(update = shown(r, 0f)) }
+                val apk = updates.download(r) { p -> _ui.update { it.copy(update = shown(r, p)) } }
                 updates.install(apk)
             } catch (_: IOException) { say("Le téléchargement a échoué. Réessayez.") }
-            _ui.update { it.copy(update = Update(r.version)) }
+            _ui.update { it.copy(update = shown(r)) }
         }
     }
 
     init {
-        viewModelScope.launch { autoCheck() }
+        if (reports.lastCrash() != null) _ui.update { it.copy(crashed = true) }
         viewModelScope.launch { Updates.results.collect(::say) }
         prefs.registerOnSharedPreferenceChangeListener(onPrefs)
         viewModelScope.launch {
@@ -212,6 +223,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), Actions {
         if (lyrics.folder.tree != null) lyrics.folder.refresh()
         val statuses = tracks.associate { it.key to status(lyrics.local(it)) }
         _ui.update { it.copy(statuses = statuses) }
+        shareAll()
     }
 
     /** Petites pochettes gardées en mémoire ; la grande, une seule à la fois, est relue. */
@@ -416,7 +428,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), Actions {
     private fun keep(track: Track, doc: LyricsDoc) {
         lyricsJob?.cancel()
         show(track, doc)
-        viewModelScope.launch { lyrics.save(track, doc); PlaybackService.lyricsChanged() }
+        viewModelScope.launch { lyrics.save(track, doc); PlaybackService.lyricsChanged(); shareAll() }
     }
 
     override fun shift(deltaMs: Long) = edit { it.copy(offsetMs = (it.offsetMs + deltaMs).coerceIn(-60_000, 60_000), toCheck = false) }
@@ -531,6 +543,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), Actions {
                 delay(400) // Le service limite les demandes trop rapprochées.
             }
             _ui.update { it.copy(batch = null) }
+            shareAll()
             if (!auto) say(if (found == 0) "Aucune nouvelle parole trouvée." else if (found == 1) "1 morceau complété." else "$found morceaux complétés.")
         }
     }
@@ -558,12 +571,31 @@ class AppViewModel(app: Application) : AndroidViewModel(app), Actions {
             val current = _ui.value.current
             if (current != null) loadLyrics(current)
             val n = _ui.value.statuses.values.count { it == LyricStatus.SYNCED || it == LyricStatus.TO_CHECK }
-            say("Dossier relié. $n morceaux ont des paroles synchronisées.")
+            shareJob?.join()
+            say("Paroles partagées : $n morceaux.")
         }
+    }
+
+    /** Complète les fichiers des autres lecteurs, sans bruit : un morceau hors du dossier est simplement laissé. */
+    private fun shareAll() {
+        if (lyrics.folder.tree == null) return
+        val before = shareJob
+        shareJob = viewModelScope.launch(Dispatchers.IO) {
+            before?.join()
+            for (t in _ui.value.tracks) try { lyrics.local(t)?.let { lyrics.share(t, it) } } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+        }
+    }
+
+    override fun stopSharing() { shareJob?.cancel(); lyrics.folder.release(); _ui.update { it.copy(folder = null) } }
+
+    override fun report(text: String) {
+        val i = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, reports.compose(text))
+        getApplication<Application>().startActivity(Intent.createChooser(i, "Envoyer le signalement").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        reports.clear(); _ui.update { it.copy(crashed = false) }
     }
 
     private fun say(text: String) = _ui.update { it.copy(message = text) }
     override fun messageShown() = _ui.update { it.copy(message = null) }
 
-    private companion object { const val REACTION_MS = 200L }
+    private companion object { const val REACTION_MS = 200L; const val HOUR = 3_600_000L }
 }

@@ -48,6 +48,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        vm.resumed()
         if (ContextCompat.checkSelfPermission(this, audio) == PackageManager.PERMISSION_GRANTED) vm.refresh() else vm.permissionMissing()
     }
 

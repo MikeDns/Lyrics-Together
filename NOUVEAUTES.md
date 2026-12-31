@@ -1,0 +1,6 @@
+- Les réglages ont leur propre page, avec un aperçu des thèmes
+- Les nouvelles versions sont proposées à l'ouverture de l'appli
+- Les paroles se partagent toutes seules avec Samsung Music, Musicolet et d'autres lecteurs
+- Un bouton pour signaler un problème
+- Les listes défilent mieux pendant la recherche des paroles
+- Le nom d'une carte mémoire n'est plus pris pour un album

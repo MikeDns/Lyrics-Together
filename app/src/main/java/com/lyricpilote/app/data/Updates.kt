@@ -21,7 +21,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 
-data class Release(val version: String, val url: String, val sha256: String, val size: Long)
+data class Release(val version: String, val url: String, val sha256: String, val size: Long, val news: List<String> = emptyList())
 
 /**
  * Deux niveaux : les règles (des listes de mots) se mettent à jour en silence, l'appli après un appui.
@@ -55,7 +55,7 @@ class Updates(
             val assets = j.getJSONArray("assets")
             (0 until assets.length()).map { assets.getJSONObject(it) }.firstOrNull { it.getString("name").endsWith(".apk") }?.let {
                 val digest = it.optString("digest").removePrefix("sha256:")
-                if (digest.length != 64) null else Release(version, it.getString("browser_download_url"), digest, it.getLong("size"))
+                if (digest.length != 64) null else Release(version, it.getString("browser_download_url"), digest, it.getLong("size"), news(j.optString("body")))
             }
         } catch (e: JSONException) { throw IOException("Réponse illisible", e) }
     }
@@ -119,6 +119,9 @@ class Updates(
     companion object {
         /** Réponse d'Android à l'installation : message à montrer, ou null si tout va bien. */
         val results = MutableSharedFlow<String>(extraBufferCapacity = 1)
+
+        /** Les nouveautés écrites pour l'utilisateur ; les lignes produites par GitHub portent des liens. */
+        fun news(body: String) = body.lines().map(String::trim).filter { (it.startsWith("- ") || it.startsWith("* ")) && "http" !in it }.map { it.drop(2).trim() }.take(6)
 
         fun isNewer(a: String, b: String): Boolean {
             fun parts(v: String): List<Int>? = v.split('.').map { it.toIntOrNull() ?: return null }

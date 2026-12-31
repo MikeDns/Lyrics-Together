@@ -28,6 +28,7 @@ sealed interface Page {
     data class OfPlaylist(val id: Long) : Page
     data class Auto(val list: AutoList) : Page
     data object Search : Page
+    data object Settings : Page
 }
 
 sealed interface LyricsState {
@@ -40,12 +41,24 @@ sealed interface LyricsState {
 /** Minuterie de mise en veille : [endsAt] en temps écoulé depuis l'allumage, ou fin du morceau si nul. */
 data class Sleep(val endsAt: Long?)
 data class Group(val page: Page, val title: String, val tracks: List<Track>, val detail: String = "")
+/** « /storage/40BD-1CFB » : Android nomme ainsi une carte mémoire. */
+private val memoryCard = Regex("^/storage/[0-9A-F]{4}-[0-9A-F]{4}")
 data class QueueItem(val index: Int, val track: Track, val key: String)
 /** [progress] : null tant que rien ne se télécharge. */
-data class Update(val version: String, val progress: Float? = null)
+data class Update(val version: String, val progress: Float? = null, val news: List<String> = emptyList(), val size: Long = 0)
 data class Batch(val done: Int, val total: Int)
 data class Choices(val query: String, val loading: Boolean = false, val failed: Boolean = false, val results: List<Candidate> = emptyList())
 data class Timing(val lines: List<String>, val times: List<Long> = emptyList()) { val done get() = times.size == lines.size }
+
+/** Garde les listes déduites de la bibliothèque d'un état à l'autre, tant que ce dont elles dépendent n'a pas changé. */
+class Memo {
+    private val kept = java.util.concurrent.ConcurrentHashMap<String, Pair<List<Any?>, Any>>()
+    @Suppress("UNCHECKED_CAST")
+    fun <T : Any> get(name: String, vararg from: Any?, make: () -> T): T {
+        kept[name]?.let { (old, value) -> if (old.size == from.size && old.indices.all { old[it] === from[it] }) return value as T }
+        return make().also { kept[name] = from.toList() to it }
+    }
+}
 
 @Immutable
 data class UiState(
@@ -56,12 +69,13 @@ data class UiState(
     val queue: List<QueueItem> = emptyList(), val queueIndex: Int = -1, val speed: Float = 1f, val sleep: Sleep? = null,
     val lyrics: LyricsState = LyricsState.Loading, val expanded: Boolean = false,
     val choices: Choices? = null, val timing: Timing? = null,
-    val batch: Batch? = null, val folder: String? = null, val autoSearch: Boolean = true, val lockLine: Boolean = true, val autoUpdate: Boolean = true, val update: Update? = null, val textSize: Int = 1, val look: Look = Look(), val message: String? = null,
+    val batch: Batch? = null, val folder: String? = null, val autoSearch: Boolean = true, val lockLine: Boolean = true, val autoUpdate: Boolean = true, val update: Update? = null, val offer: Boolean = false, val crashed: Boolean = false, val textSize: Int = 1, val look: Look = Look(), val message: String? = null,
+    private val memo: Memo = Memo(),
 ) {
     fun status(t: Track) = statuses[t.key] ?: LyricStatus.UNKNOWN
     /** L'album du fichier, sinon celui retrouvé avec les paroles. */
     fun album(t: Track) = t.album.ifEmpty { foundAlbums[t.key].orEmpty() }
-    private val creditsById by lazy { tracks.map { it.id }.zip(Artists.of(tracks.map { it.title to it.artist })).toMap() }
+    private val creditsById get() = memo.get("credits", tracks) { tracks.map { it.id }.zip(Artists.of(tracks.map { it.title to it.artist })).toMap() }
     fun credits(t: Track): List<Credit> = creditsById[t.id].orEmpty()
     fun albumPage(t: Track) = Page.Album(Titles.normalize(Albums.clean(album(t))) + "|" + if (album(t).isEmpty()) "" else credits(t).firstOrNull()?.key.orEmpty())
     /** Avec qui cet artiste chante, du plus fréquent au plus rare. */
@@ -88,18 +102,18 @@ data class UiState(
             Sort.DURATION -> kept.sortedBy { it.durationMs }
         }
     }
-    val albums by lazy {
+    val albums: List<Group> get() = memo.get("albums", tracks, foundAlbums) {
         tracks.groupBy(::albumPage).map { (page, l) ->
             val name = Albums.clean(album(l.first()))
             Group(page, name.ifEmpty { "Sans album" }, l.sortedBy { it.number }, if (name.isEmpty()) "" else credits(l.first()).firstOrNull()?.name.orEmpty())
         }.sortedWith(compareBy({ it.page == Page.Album("|") }, { it.title.lowercase() }))
     }
-    val artists by lazy {
+    val artists: List<Group> get() = memo.get("artists", tracks) {
         tracks.flatMap { t -> credits(t).ifEmpty { listOf(Credit("", "Artiste inconnu")) }.map { it to t } }.groupBy({ it.first }, { it.second })
             .map { (c, l) -> Group(Page.Artist(c.key), c.name, l) }.sortedBy { it.title.lowercase() }
     }
-    val folders by lazy {
-        tracks.groupBy { it.folder }.map { (p, l) -> Group(Page.Folder(p), p.substringAfterLast('/').ifEmpty { "Stockage" }, l, p) }.sortedBy { it.title.lowercase() }
+    val folders: List<Group> get() = memo.get("folders", tracks) {
+        tracks.groupBy { it.folder }.map { (p, l) -> val shown = p.replace(memoryCard, "Carte mémoire"); Group(Page.Folder(p), shown.substringAfterLast('/').ifEmpty { "Stockage" }, l, shown) }.sortedBy { it.title.lowercase() }
     }
     fun auto(list: AutoList): List<Track> = when (list) {
         AutoList.FAVORITES -> lists.favorites.mapNotNull(byKey::get)
@@ -114,7 +128,7 @@ data class UiState(
         is Page.Folder -> folders.find { it.page == p }
         is Page.OfPlaylist -> playlist(p.id)?.let { l -> Group(p, l.name, l.keys.mapNotNull(byKey::get)) }
         is Page.Auto -> Group(p, p.list.label, auto(p.list))
-        Page.Search -> null
+        Page.Search, Page.Settings -> null
     } ?: Group(p, "", emptyList())
     val found: List<Track> by lazy {
         val q = query.trim()
@@ -137,5 +151,5 @@ interface Actions {
     fun searchChoices(text: String); fun closeChoices(); fun pick(candidate: Candidate); fun paste(text: String)
     fun saveForOtherPlayers()
     fun startTiming(); fun markLine(); fun undoLine(); fun finishTiming(); fun cancelTiming()
-    fun searchMissing(); fun stopBatch(); fun setAutoSearch(on: Boolean); fun setLockLine(on: Boolean); fun setAutoUpdate(on: Boolean); fun checkUpdate(); fun installUpdate(); fun setTextSize(size: Int); fun setLook(look: Look); fun messageShown()
+    fun searchMissing(); fun stopBatch(); fun setAutoSearch(on: Boolean); fun setLockLine(on: Boolean); fun setAutoUpdate(on: Boolean); fun checkUpdate(); fun installUpdate(); fun laterUpdate(); fun offerShown(); fun stopSharing(); fun report(text: String); fun setTextSize(size: Int); fun setLook(look: Look); fun messageShown()
 }

@@ -4,7 +4,7 @@ Lecteur de musique Android dont les paroles suivent le chant.
 
 - Lit la musique du téléphone, y compris écran éteint.
 - Cherche les paroles synchronisées sur [lrclib.net](https://lrclib.net) d'après le titre, l'artiste et la durée.
-- Reprend et enregistre les fichiers `.lrc` placés à côté des morceaux (lus aussi par Samsung Music).
+- Reprend et enregistre les fichiers `.lrc` placés à côté des morceaux (lus aussi par Samsung Music et Musicolet).
 - Permet d'avancer ou de retarder les paroles, d'en choisir d'autres, ou de caler les lignes à la main.
 
 Android 5 et plus. Seuls le titre et l'artiste sont envoyés sur Internet.
