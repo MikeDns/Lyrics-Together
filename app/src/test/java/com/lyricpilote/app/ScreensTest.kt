@@ -56,7 +56,7 @@ class FakeActions : Actions {
     override fun toggleFavorite(track: Track) = log("coeur ${track.title}"); override fun createPlaylist(name: String, first: Track?) = log("creer $name ${first?.title}")
     override fun renamePlaylist(id: Long, name: String) = log("renommer $id $name"); override fun deletePlaylist(id: Long) = log("supprimer $id")
     override fun addToPlaylist(id: Long, track: Track) = log("ajouter $id ${track.title}"); override fun removeFromPlaylist(id: Long, track: Track) = log("retirer $id ${track.title}")
-    override fun setAutoUpdate(on: Boolean) = log("maj $on"); override fun checkUpdate() = log("verifier"); override fun installUpdate() = log("installer"); override fun setLockLine(on: Boolean) = log("verrou $on"); override fun setLook(look: Look) = log("look ${look.mode} ${look.palette} ${look.black}"); override fun setTextSize(size: Int) = log("taille $size")
+    override fun setAutoUpdate(on: Boolean) = log("maj $on"); override fun checkUpdate() = log("verifier"); override fun installUpdate() = log("installer"); override fun laterUpdate() = log("plus tard"); override fun offerShown() { log("propose") }; override fun stopSharing() = log("ne partage plus"); override fun report(text: String) = log("signale $text"); override fun setLockLine(on: Boolean) = log("verrou $on"); override fun setLook(look: Look) = log("look ${look.mode} ${look.palette} ${look.black}"); override fun setTextSize(size: Int) = log("taille $size")
 }
 
 private val demo = """
@@ -194,13 +194,33 @@ class Screens3Test : ScreenBase() {
     @Test fun artiste() { show(phone, state().copy(page = Page.Artist("partywave"))); shot("27-artiste"); rule.onNodeWithText("Forrest Frank (3)").performClick(); assertEquals("open Artist(key=forrestfrank)", actions.calls.last()) }
     @Test fun tri() { show(phone, state()); rule.onNodeWithContentDescription("Trier et filtrer").performClick(); rule.waitForIdle(); shot("28-tri"); rule.onNodeWithText("À plusieurs artistes").performClick(); assertTrue("filter DUETS" in actions.calls) }
     @Test fun miseAJour() {
-        show(phone, state().copy(update = Update("9.9.0"))); shot("32-mise-a-jour"); rule.onNodeWithText("Installer").performClick(); assertEquals("installer", actions.calls.last())
-        ui.value = ui.value.copy(update = Update("9.9.0", .4f)); rule.waitForIdle(); rule.onNodeWithText("Téléchargement de la version 9.9.0").assertExists()
+        val u = Update("9.9.0", news = listOf("Les réglages ont leur propre page", "Les listes défilent mieux"), size = 2_400_000)
+        show(phone, state().copy(update = u, offer = true)); shot("32-mise-a-jour"); assertEquals(listOf("propose"), actions.calls)
+        rule.onNodeWithText("Installer, 2,4 Mo").performClick(); assertEquals("installer", actions.calls.last())
+        ui.value = ui.value.copy(offer = false, update = u.copy(progress = .4f)); rule.waitForIdle(); rule.onNodeWithText("Téléchargement : 40 %").assertExists()
+        ui.value = ui.value.copy(update = u); rule.waitForIdle(); rule.onNodeWithText("Plus tard").performClick(); rule.waitForIdle()
+        assertEquals("plus tard", actions.calls.last()); rule.onNodeWithText("Plus tard").assertDoesNotExist()
+    }
+    @Test fun `la mise a jour attend que le lecteur soit range`() {
+        show(phone, state().copy(update = Update("9.9.0"), offer = true, expanded = true)); assertTrue(actions.calls.isEmpty())
+        ui.value = ui.value.copy(expanded = false); rule.waitForIdle(); rule.onNodeWithText("Installer").assertExists()
     }
     @Test fun apparence() {
-        show(phone, state()); rule.onNodeWithContentDescription("Réglages").performClick(); rule.onNodeWithText("Apparence").performClick(); rule.waitForIdle(); shot("33-apparence")
-        rule.onNodeWithText("Corail").performClick(); assertEquals("look SYSTEM CORAL false", actions.calls.last())
+        show(phone, state().copy(page = Page.Settings)); shot("33-reglages")
+        rule.onNodeWithText("Corail").performScrollTo().performClick(); assertEquals("look SYSTEM CORAL false", actions.calls.last())
         rule.onNodeWithText("Sombre").performClick(); assertEquals("look DARK COVER false", actions.calls.last())
+        rule.onNodeWithContentDescription("Grande").performScrollTo().performClick(); assertEquals("taille 2", actions.calls.last())
+        rule.onNodeWithText("Chercher une mise à jour").performScrollTo().performClick(); assertEquals("verifier", actions.calls.last())
+        ui.value = ui.value.copy(look = Look(Mode.DARK, Palette.CORAL), update = Update("9.9.0")); rule.waitForIdle(); shot("39-reglages-bas")
+    }
+    @Test fun partager() {
+        show(phone, state().copy(page = Page.Settings)); val t = rule.onNodeWithText("Partager avec d'autres lecteurs").performScrollTo()
+        t.assertIsOff().performClick(); assertEquals("folder", actions.calls.last())
+        ui.value = ui.value.copy(folder = "Music"); rule.waitForIdle(); t.assertIsOn().performClick(); assertEquals("ne partage plus", actions.calls.last())
+    }
+    @Test fun signaler() {
+        show(phone, state().copy(page = Page.Settings)); rule.onNodeWithText("Signaler un problème").performScrollTo().performClick(); rule.waitForIdle()
+        rule.onNode(hasSetTextAction()).performTextInput("Ça coupe"); shot("42-signaler"); rule.onNodeWithText("Envoyer").performClick(); assertEquals("signale Ça coupe", actions.calls.last())
     }
     @Test fun couleurs() {
         show(phone, state().copy(look = Look(Mode.DARK, Palette.CORAL), page = null)); shot("34-corail-sombre")
@@ -222,6 +242,22 @@ class TabsTest : ScreenBase() {
         show("w360dp-h780dp-480dpi", state(), 1.15f); rule.onNodeWithText("Dossiers").performScrollTo().performClick(); rule.waitForIdle(); shot("38-onglets")
         val b = rule.onNodeWithText("Dossiers").assertIsSelected().getBoundsInRoot(); assertTrue("$b", b.right.value <= 360f)
     }
+}
+
+class SmallSettingsTest : ScreenBase() {
+    @Test fun `reglages sur un S9`() { show("w360dp-h740dp-night-640dpi", state().copy(page = Page.Settings), 1.1f); shot("40-reglages-s9") }
+    @Test fun `reglages sur tablette`() { show("w1280dp-h800dp-land-240dpi", state().copy(page = Page.Settings)); shot("41-reglages-tablette") }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class MemoTest {
+    @Test fun `une parole trouvee ne refait pas les albums`() {
+        val a = UiState(tracks = tracks(), statuses = mapOf()); val first = a.albums
+        assertSame(first, a.copy(statuses = mapOf("x" to LyricStatus.SYNCED)).albums)
+        assertNotSame(first, a.copy(foundAlbums = mapOf("x" to "y")).albums)
+    }
+    @Test fun nouveautes() = assertEquals(listOf("Plus beau"), Updates.news("## Titre\r\n- Plus beau\r\n* Truc by @x in https://github.com/x"))
 }
 
 /** Sur toutes les teintes possibles, le texte garde le contraste demandé par les règles d'accessibilité. */

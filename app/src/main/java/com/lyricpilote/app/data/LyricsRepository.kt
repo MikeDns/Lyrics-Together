@@ -16,7 +16,8 @@ class LyricsRepository(private val store: LyricsStore, val folder: LyricsFolder,
     suspend fun local(track: Track): LyricsDoc? = withContext(Dispatchers.IO) {
         val saved = store.read(track.key)
         if (saved != null && saved.source != LyricsSource.ONLINE) return@withContext saved
-        val raw = folder.read(track)
+        // Notre propre fichier n'apprend rien de plus, et ferait oublier un calage à vérifier.
+        val raw = if (saved != null && folder.isOurs(track)) null else folder.read(track)
         if (raw == null) saved
         else if (Lrc.parse(raw).isNotEmpty()) LyricsDoc(LyricsKind.SYNCED, LyricsSource.FILE, raw)
         else if (Lrc.plainLines(raw).isNotEmpty()) LyricsDoc(LyricsKind.PLAIN, LyricsSource.FILE, raw)
@@ -39,6 +40,10 @@ class LyricsRepository(private val store: LyricsStore, val folder: LyricsFolder,
         Matcher.rank(SongName(track.title, track.artist), track.durationMs, online.search(text))
 
     suspend fun save(track: Track, doc: LyricsDoc) = withContext(writer) { store.write(track.key, doc) }
+
+    /** Pour les autres lecteurs. Vrai si un fichier a été écrit. */
+    suspend fun share(track: Track, doc: LyricsDoc): Boolean =
+        folder.tree != null && doc.kind == LyricsKind.SYNCED && doc.source != LyricsSource.FILE && folder.share(track, Lrc.format(doc.lines, doc.offsetMs))
 
     suspend fun export(track: Track, doc: LyricsDoc) = folder.write(track, Lrc.format(doc.lines, doc.offsetMs))
 }

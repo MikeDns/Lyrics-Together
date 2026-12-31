@@ -40,7 +40,27 @@ class LyricsFolder(private val context: Context) {
         runCatching { context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } }.getOrNull()
     }
 
-    /** Écrit le .lrc à côté du morceau, où Samsung Music le lit. */
+    /** Rend l'accès au dossier. Les fichiers déjà écrits restent. */
+    fun release() {
+        tree?.let { runCatching { context.contentResolver.releasePersistableUriPermission(it, access) } }
+        prefs.edit { remove("dossier") }
+        index = null
+    }
+
+    /** Les .lrc que l'appli a écrits elle-même, avec l'empreinte de leur texte. */
+    private val written = context.getSharedPreferences("lrc", Context.MODE_PRIVATE)
+    fun isOurs(track: Track) = written.contains(track.baseName)
+
+    /** Écrit ou met à jour notre fichier ; ne touche jamais à celui d'un autre. Vrai si quelque chose a été écrit. */
+    suspend fun share(track: Track, lrc: String): Boolean = withContext(Dispatchers.IO) {
+        val i = ensure()
+        if (track.fileName !in i.parents) return@withContext false
+        val there = track.baseName in i.lyrics
+        if (there && (!isOurs(track) || written.getInt(track.baseName, 0) == lrc.hashCode())) return@withContext false
+        write(track, lrc); true
+    }
+
+    /** Écrit le .lrc à côté du morceau, où les autres lecteurs le cherchent. */
     suspend fun write(track: Track, lrc: String) = withContext(Dispatchers.IO) {
         val i = ensure()
         val target = i.lyrics[track.baseName] ?: i.parents[track.fileName]?.let {
@@ -49,6 +69,7 @@ class LyricsFolder(private val context: Context) {
         context.contentResolver.openOutputStream(target, "wt")?.use { it.write(lrc.toByteArray()) }
             ?: throw IOException("Écriture refusée")
         index = i.copy(lyrics = i.lyrics + (track.baseName to target))
+        written.edit { putInt(track.baseName, lrc.hashCode()) }
     }
 
     private fun ensure() = index ?: scan().also { index = it }

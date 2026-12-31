@@ -35,8 +35,7 @@ sealed interface Sheet {
     data object SortBy : Sheet
     data object SleepTimer : Sheet
     data object Speed : Sheet
-    data object Settings : Sheet
-    data object Look : Sheet
+    data object NewVersion : Sheet
 }
 
 /** Boîte de saisie : nouvelle playlist, nouveau nom, ou paroles à coller. */
@@ -45,6 +44,7 @@ sealed interface Ask {
     data class Rename(val id: Long, val name: String) : Ask
     data class Delete(val id: Long, val name: String) : Ask
     data object Paste : Ask
+    data object Report : Ask
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -60,6 +60,8 @@ fun App(ui: UiState, position: State<Long>, actions: Actions, host: Host) {
         // Tablette ou pliant ouvert en largeur : la liste et le lecteur tiennent côte à côte.
         val both = maxWidth >= 840.dp && maxHeight >= 480.dp && ui.current != null
         val open = ui.expanded && ui.current != null && !both
+        // Une nouvelle version se propose d'elle-même, sans couper le lecteur ni un autre menu.
+        LaunchedEffect(ui.offer, sheet == null, open) { if (ui.offer && sheet == null && !open) { sheet = Sheet.NewVersion; actions.offerShown() } }
         StatusBarIcons(light = open)
         BackHandler(ui.page != null && !open) { actions.open(null) }
         if (both) Row(Modifier.fillMaxSize()) {

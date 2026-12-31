@@ -45,6 +45,10 @@ if ($LASTEXITCODE -or $certificat -notmatch $empreinte) { throw 'Mauvaise signat
 "Version $version signee : $apk"
 
 if ($Publier) {
-    gh release create "v$version" $apk -R $depot --title "Lyrics Together $version" --generate-notes --target $run[0].headSha
+    # Ce que l'appli montre dans sa fenetre de mise a jour.
+    $notes = Join-Path $dossier 'NOUVEAUTES.md'
+    curl.exe -sSfL -o $notes "https://raw.githubusercontent.com/$depot/$($run[0].headSha)/NOUVEAUTES.md"
+    if ($LASTEXITCODE) { throw 'NOUVEAUTES.md introuvable.' }
+    gh release create "v$version" $apk -R $depot --title "Lyrics Together $version" --notes-file $notes --target $run[0].headSha
     if ($LASTEXITCODE) { throw 'La publication a echoue.' }
 }

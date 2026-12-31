@@ -70,12 +70,13 @@ fun LibraryScreen(
     }, label = "page") { page ->
         // Au retour, chaque liste se retrouve là où on l'avait laissée.
         places.SaveableStateProvider(page?.toString() ?: "accueil") {
-            val tinted = page != null && page != Page.Search
+            val tinted = page != null && page != Page.Search && page != Page.Settings
             val glow = MaterialTheme.colorScheme.primary.copy(alpha = if (LocalDark.current) .22f else .16f)
             Column(Modifier.fillMaxSize().then(if (page == null) Modifier.drawBehind { drawRect(Brush.verticalGradient(listOf(glow, Color.Transparent), endY = 260.dp.toPx())) } else Modifier)
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(if (tinted) WindowInsetsSides.Horizontal else WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
                 when (page) {
                     Page.Search -> SearchPage(ui, actions, onSheet)
+                    Page.Settings -> SettingsPage(ui, actions, host, onSheet, onAsk)
                     null -> Home(ui, actions, pager, onSheet, onAsk)
                     else -> GroupPage(ui, ui.group(page), actions, onSheet)
                 }
@@ -90,13 +91,13 @@ private fun ColumnScope.Home(ui: UiState, actions: Actions, pager: PagerState, o
     Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text("Lyrics Together", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         IconButton({ actions.open(Page.Search) }) { Icon(Icons.Rounded.Search, "Chercher") }
-        IconButton({ onSheet(Sheet.Settings) }) { Icon(Icons.Rounded.MoreVert, "Réglages") }
+        IconButton({ actions.open(Page.Settings) }) { BadgedBox({ if (ui.update != null) Badge() }) { Icon(Icons.Rounded.Settings, "Réglages") } }
     }
     val scope = rememberCoroutineScope()
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup().padding(horizontal = 8.dp)) {
         Tab.entries.forEachIndexed { i, t -> TabLabel(t.label, pager.targetPage == i) { scope.launch { pager.animateScrollToPage(i) } } }
     }
-    ui.update?.let { UpdateRow(it, actions) }
+    ui.update?.takeIf { it.progress != null }?.let { UpdateRow(it) }
     ui.batch?.let { BatchRow(it, actions) }
     if (ui.loading) CircularProgressIndicator(Modifier.padding(24.dp).size(28.dp))
     else HorizontalPager(pager, Modifier.weight(1f)) { i ->
@@ -307,15 +308,9 @@ private fun SearchPage(ui: UiState, actions: Actions, onSheet: (Sheet) -> Unit) 
 }
 
 @Composable
-private fun UpdateRow(u: Update, actions: Actions) = Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 4.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-    val ink = MaterialTheme.colorScheme.onSurface
-    if (u.progress == null) {
-        Text("Version ${u.version} disponible", Modifier.weight(1f), color = ink)
-        TextButton(actions::installUpdate) { Text("Installer") }
-    } else Column(Modifier.weight(1f).padding(end = 12.dp)) {
-        Text("Téléchargement de la version ${u.version}", color = ink)
-        LinearProgressIndicator({ u.progress }, Modifier.fillMaxWidth().padding(top = 6.dp))
-    }
+private fun UpdateRow(u: Update) = Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
+    Text("Téléchargement de la version ${u.version}", style = MaterialTheme.typography.bodyMedium)
+    LinearProgressIndicator({ u.progress ?: 0f }, Modifier.fillMaxWidth().padding(top = 6.dp))
 }
 
 @Composable

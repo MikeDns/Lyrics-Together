@@ -113,8 +113,7 @@ fun SheetContent(sheet: Sheet, ui: UiState, actions: Actions, host: Host, go: (S
                     Pick(if (v == 1f) "Normale" else "× " + v.toString().removeSuffix(".0").replace('.', ','), ui.speed == v, done { actions.setSpeed(v) })
                 }
             }
-            Sheet.Look -> Appearance(ui, actions)
-            Sheet.Settings -> Settings(ui, actions, done(host.linkFolder)) { go(Sheet.Look) }
+            Sheet.NewVersion -> ui.update?.let { NewVersion(it, actions) { go(null) } }
         }
     }
 
@@ -141,8 +140,8 @@ private fun LyricsMenu(ui: UiState, actions: Actions, done: (() -> Unit) -> () -
     Part("Affichage")
     TextSize(ui, actions)
     if (doc?.kind == LyricsKind.SYNCED && ui.folder != null) {
-        Part("Autres applis")
-        Choice("Copier dans Samsung Music", "Remplace le fichier .lrc à côté du morceau", done(actions::saveForOtherPlayers))
+        Part("Fichier")
+        Choice("Enregistrer en fichier .lrc", "À côté du morceau, lisible par d'autres lecteurs", done(actions::saveForOtherPlayers))
     }
 }
 
@@ -152,70 +151,8 @@ private fun Part(text: String) = Text(text, Modifier.padding(start = 24.dp, end 
 @Composable
 private fun TextSize(ui: UiState, actions: Actions) = Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
     Text("Taille du texte", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-    listOf("Petite", "Moyenne", "Grande").forEachIndexed { i, label ->
-        TextButton({ actions.setTextSize(i) }, Modifier.selectable(ui.textSize == i) { actions.setTextSize(i) }, contentPadding = PaddingValues(horizontal = 8.dp)) {
-            Text(label, color = if (ui.textSize == i) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
+    TextSizes(ui.textSize, actions::setTextSize)
 }
-
-@Composable
-private fun Settings(ui: UiState, actions: Actions, onLinkFolder: () -> Unit, onLook: () -> Unit) {
-    SheetTitle("Réglages")
-    Choice("Apparence", "${ui.look.mode.label}, ${ui.look.palette.label.lowercase()}", onLook)
-    if (ui.tracks.isNotEmpty()) Text("${ui.synced} morceaux sur ${ui.tracks.size} ont des paroles synchronisées.", Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp),
-        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    if (ui.searchable > 0 && ui.batch == null) Choice("Chercher les paroles manquantes", songs(ui.searchable), actions::searchMissing)
-    Choice(if (ui.folder == null) "Partager les paroles avec Samsung Music" else "Changer de dossier de musique",
-        if (ui.folder == null) "Facultatif. Android demande de choisir le dossier Music une fois." else "Dossier relié : ${ui.folder}", onLinkFolder)
-    SwitchRow("Paroles sur l'écran de verrouillage", "La ligne chantée y prend la place de l'artiste.", ui.lockLine, actions::setLockLine)
-    SwitchRow("Chercher les paroles automatiquement", "Le titre et l'artiste sont envoyés à lrclib.net. L'audio ne quitte jamais l'appareil.", ui.autoSearch, actions::setAutoSearch)
-    SwitchRow("Vérifier les mises à jour", "Demande à GitHub, deux fois par jour au plus.", ui.autoUpdate, actions::setAutoUpdate)
-    if (ui.update != null) Choice("Installer la version ${ui.update.version}", "Version actuelle : ${BuildConfig.VERSION_NAME}", actions::installUpdate)
-    else Choice("Vérifier maintenant", "Version ${BuildConfig.VERSION_NAME}", actions::checkUpdate)
-}
-
-@Composable
-private fun Appearance(ui: UiState, actions: Actions) {
-    val look = ui.look
-    SheetTitle("Apparence")
-    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp)) {
-        Mode.entries.forEachIndexed { i, m ->
-            SegmentedButton(look.mode == m, { actions.setLook(look.copy(mode = m)) }, SegmentedButtonDefaults.itemShape(i, Mode.entries.size), icon = {}) { Text(m.label, maxLines = 1) }
-        }
-    }
-    Part("Couleur")
-    val cover = rememberTint(rememberArt(ui.current, actions, keep = true))
-    FlowRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp).selectableGroup(), maxItemsInEachRow = 5) {
-        Palette.entries.forEach { p -> Swatch(p, look.palette == p, cover, Modifier.weight(1f)) { actions.setLook(look.copy(palette = p)) } }
-    }
-    if (look.palette == Palette.COVER) Text("L'appli prend la couleur du morceau en cours.", Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
-        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    SwitchRow("Noir complet", "En mode sombre, le fond devient tout à fait noir.", look.black) { actions.setLook(look.copy(black = it)) }
-}
-
-@Composable
-private fun Swatch(p: Palette, on: Boolean, cover: Color?, modifier: Modifier, onClick: () -> Unit) =
-    Column(modifier.selectable(on, role = Role.RadioButton, onClick = onClick).padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        val seed = p.seed ?: cover.takeIf { p == Palette.COVER }
-        val fill = if (seed != null) remember(seed) { Tones(seed).of(60f, 43f) } else MaterialTheme.colorScheme.surfaceContainerHighest
-        val corner by animateDpAsState(if (on) 14.dp else 24.dp, spring(dampingRatio = .55f, stiffness = 500f), label = "pastille")
-        Box(Modifier.size(48.dp).background(fill, RoundedCornerShape(corner)), Alignment.Center) {
-            val icon = when { on -> Icons.Rounded.Check; p == Palette.COVER -> Icons.Rounded.Album; p == Palette.PHONE -> Icons.Rounded.PhoneAndroid; else -> null }
-            if (icon != null) Icon(icon, null, tint = if (seed != null) Color.White else MaterialTheme.colorScheme.onSurface)
-        }
-        Text(p.label, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-
-@Composable
-private fun SwitchRow(title: String, detail: String, on: Boolean, onChange: (Boolean) -> Unit) =
-    Row(Modifier.fillMaxWidth().toggleable(on, onValueChange = onChange).padding(horizontal = 24.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(end = 16.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Switch(on, null)
-    }
 
 @Composable
 fun ChoicesSheet(ui: UiState, choices: Choices, actions: Actions) = Column(Modifier.imePadding()) {
@@ -249,16 +186,17 @@ fun AskDialog(ask: Ask, actions: Actions, close: () -> Unit) {
         return
     }
     var text by rememberSaveable { mutableStateOf((ask as? Ask.Rename)?.name.orEmpty()) }
-    val paste = ask == Ask.Paste
+    val paste = ask == Ask.Paste || ask == Ask.Report
     ModalBottomSheet(close, sheetState = rememberModalBottomSheetState(true)) {
-        SheetTitle(when (ask) { is Ask.Rename -> "Renommer la playlist"; Ask.Paste -> "Coller des paroles"; else -> "Nouvelle playlist" })
+        SheetTitle(when (ask) { is Ask.Rename -> "Renommer la playlist"; Ask.Paste -> "Coller des paroles"; Ask.Report -> "Signaler un problème"; else -> "Nouvelle playlist" })
         Column(Modifier.padding(horizontal = 24.dp).imePadding()) {
             OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth().then(if (paste) Modifier.heightIn(min = 160.dp, max = 320.dp) else Modifier), singleLine = !paste,
-                label = { Text(if (paste) "Une ligne chantée par ligne" else "Nom") })
+                label = { Text(if (ask == Ask.Report) "Ce qui s'est passé" else if (paste) "Une ligne chantée par ligne" else "Nom") })
+            if (ask == Ask.Report) Text("Le modèle du téléphone, la version de l'appli et le dernier plantage sont ajoutés. Vous choisissez ensuite par où l'envoyer.", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Button({
-                when (ask) { is Ask.Rename -> actions.renamePlaylist(ask.id, text); is Ask.NewPlaylist -> actions.createPlaylist(text, ask.first); else -> actions.paste(text) }
+                when (ask) { is Ask.Rename -> actions.renamePlaylist(ask.id, text); is Ask.NewPlaylist -> actions.createPlaylist(text, ask.first); Ask.Report -> actions.report(text); else -> actions.paste(text) }
                 close()
-            }, Modifier.align(Alignment.End).padding(vertical = 16.dp), enabled = text.isNotBlank()) { Text(if (paste) "Utiliser ces paroles" else "Enregistrer") }
+            }, Modifier.align(Alignment.End).padding(vertical = 16.dp), enabled = text.isNotBlank()) { Text(if (ask == Ask.Report) "Envoyer" else if (paste) "Utiliser ces paroles" else "Enregistrer") }
         }
     }
 }
