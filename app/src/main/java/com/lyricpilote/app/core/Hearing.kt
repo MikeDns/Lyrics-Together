@@ -53,7 +53,7 @@ object Hearing {
                 if (k.all { it in small } || n == 1 && k[0].length < 5) continue
                 // Un titre ouvre ou ferme souvent la phrase qui le contient.
                 val place = 1 + (if (i == 0) .4 else .0) + (if (i + n == said.size) .4 else .0)
-                count.merge(k, place, Double::plus); shown.getOrPut(k) { said.subList(i, i + n).joinToString(" ") }
+                count[k] = (count[k] ?: .0) + place; shown.getOrPut(k) { said.subList(i, i + n).joinToString(" ") }
             }
         }
         fun weight(k: List<String>) = count.getValue(k) * when (k.size) { 1 -> .7; 2 -> 1.2; 3 -> 1.5; 4 -> 1.5; else -> 1.3 }

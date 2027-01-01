@@ -17,6 +17,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lyricpilote.app.data.Track
@@ -34,6 +35,7 @@ class MainActivity : ComponentActivity() {
         if (!granted && !ActivityCompat.shouldShowRequestPermissionRationale(this, audio))
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
     }
+    private val notify = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
     private val folder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { it?.let(vm::folderChosen) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -42,6 +44,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             val ui by vm.ui.collectAsStateWithLifecycle()
             val position = vm.position.collectAsStateWithLifecycle()
+            // Demandé au premier usage utile : sans cet accord, l'écoute marche mais ne se voit pas hors de l'appli.
+            LaunchedEffect(ui.listening != null) { if (ui.listening != null && Build.VERSION.SDK_INT >= 33) notify.launch(Manifest.permission.POST_NOTIFICATIONS) }
             AppTheme(ui, vm) { App(ui, position, vm, host) }
         }
     }

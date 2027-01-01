@@ -127,7 +127,7 @@ class ListenService : Service() {
             .createNotificationChannel(NotificationChannel(CHANNEL, "Écoute des morceaux", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, Intent(this, ListenService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
-        return NotificationCompat.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_launcher_foreground).setContentIntent(open).setOngoing(true).setSilent(true)
+        return NotificationCompat.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_notification).setContentIntent(open).setOngoing(true).setSilent(true)
             .setContentTitle(if (l?.step == Step.DOWNLOAD) "Téléchargement du modèle" else "Écoute des morceaux")
             .setContentText(l?.track?.let { "${it.title}, ${l.done + 1} sur ${l.total}" })
             .setProgress(100, ((l?.progress ?: 0f) * 100).toInt(), l == null).addAction(0, "Arrêter", stop).build()

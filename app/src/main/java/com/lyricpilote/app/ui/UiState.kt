@@ -140,6 +140,7 @@ data class UiState(
     }
     val synced: Int by lazy { tracks.count { status(it) == LyricStatus.SYNCED || status(it) == LyricStatus.TO_CHECK } }
     /** Ce que l'écoute peut améliorer : rien trouvé, texte sans calage, ou calage estimé. */
+    val hearsCurrent: Boolean get() = listening?.track != null && listening.track.key == current?.key
     val toHear: List<Track> by lazy { tracks.filter { it.key !in heard && it.durationMs in 20_000..3_600_000 && status(it).let { s -> s == LyricStatus.MISSING || s == LyricStatus.PLAIN || s == LyricStatus.TO_CHECK } } }
     val searchable: Int by lazy { tracks.count { status(it) == LyricStatus.UNKNOWN || status(it) == LyricStatus.MISSING } }
 }

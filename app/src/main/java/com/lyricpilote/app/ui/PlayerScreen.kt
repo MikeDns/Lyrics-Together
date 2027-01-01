@@ -188,7 +188,7 @@ private fun ArtPane(ui: UiState, art: Bitmap?, position: State<Long>, actions: A
         if (lines.isNotEmpty()) {
             Text(lines.getOrNull(at)?.text?.ifBlank { "♪" } ?: "♪", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(lines.getOrNull(at + 1)?.text.orEmpty(), Modifier.padding(top = 4.dp), color = Dim, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        } else Text(when (doc?.kind) {
+        } else Text(if (ui.hearsCurrent && doc?.kind != LyricsKind.PLAIN) "Écoute en cours, ${(ui.listening!!.progress * 100).toInt()} %" else when (doc?.kind) {
             LyricsKind.PLAIN -> "Lire les paroles"
             LyricsKind.INSTRUMENTAL -> "Morceau instrumental"
             LyricsKind.NOT_FOUND -> "Paroles introuvables"
@@ -266,6 +266,10 @@ private fun LyricsArea(ui: UiState, position: State<Long>, actions: Actions, mod
     val size = listOf(21.sp, 27.sp, 34.sp)[ui.textSize.coerceIn(0, 2)]
     val timing = ui.timing
     if (timing != null) { TimingArea(timing, actions, size, modifier); return }
+    val doc = (ui.lyrics as? LyricsState.Ready)?.doc
+    if (ui.hearsCurrent && (doc == null || doc.kind == LyricsKind.NOT_FOUND)) {
+        Notice("Le téléphone écoute ce morceau", "${(ui.listening!!.progress * 100).toInt()} % entendus. Les paroles s'afficheront ici.", modifier); return
+    }
     when (val s = ui.lyrics) {
         LyricsState.Loading -> Notice("Recherche des paroles…", null, modifier)
         LyricsState.Offline -> Notice("Pas de réponse du service de paroles", "Vérifiez la connexion, puis relancez la recherche.", modifier) { Plain("Chercher à nouveau", actions::searchAgain) }
@@ -274,8 +278,7 @@ private fun LyricsArea(ui: UiState, position: State<Long>, actions: Actions, mod
             LyricsKind.SYNCED -> Synced(s.doc, position, actions, size, modifier, adjusting, onAdjust)
             LyricsKind.PLAIN -> PlainText(s.doc, actions, size, modifier)
             LyricsKind.INSTRUMENTAL -> Notice("Morceau instrumental", "Il n'y a pas de paroles à suivre.", modifier)
-            LyricsKind.NOT_FOUND -> if (ui.listening?.track?.key == ui.current?.key && ui.listening != null) Notice("Le téléphone écoute ce morceau", "${(ui.listening.progress * 100).toInt()} % entendus. Les paroles s'afficheront ici.", modifier)
-            else Notice("Paroles introuvables", if (s.doc.source == LyricsSource.HEARD) "L'écoute n'a pas distingué de voix. Essayez avec un autre titre, ou collez le texte." else "Le nom du fichier ne suffit pas toujours. Essayez un autre titre, ou collez le texte depuis les options des paroles.", modifier) {
+            LyricsKind.NOT_FOUND -> Notice("Paroles introuvables", if (s.doc.source == LyricsSource.HEARD) "L'écoute n'a pas distingué de voix. Essayez avec un autre titre, ou collez le texte." else "Le nom du fichier ne suffit pas toujours. Essayez un autre titre, ou collez le texte depuis les options des paroles.", modifier) {
                 if (ui.canListen && s.doc.source != LyricsSource.HEARD) Button(onListen, Modifier.padding(bottom = 4.dp), colors = ButtonDefaults.buttonColors(LocalAccent.current, Color(0xFF17181A))) { Text("Écouter le morceau") }
                 Plain("Chercher autrement") { actions.searchChoices("${ui.current?.artist} ${ui.current?.title}".trim()) }
             }
