@@ -1,6 +1,5 @@
-- Les réglages ont leur propre page, avec un aperçu des thèmes
-- Les nouvelles versions sont proposées à l'ouverture de l'appli
-- Les paroles se partagent toutes seules avec Samsung Music, Musicolet et d'autres lecteurs
-- Un bouton pour signaler un problème
-- Les listes défilent mieux pendant la recherche des paroles
-- Le nom d'une carte mémoire n'est plus pris pour un album
+- L'appli peut écouter un morceau pour en retrouver les paroles, même si le nom du fichier est faux
+- Un fichier qui enchaîne plusieurs chants reçoit les paroles de chacun
+- Le téléchargement et l'écoute se suivent étape par étape, avec le temps restant et le résultat
+- Un téléchargement coupé reprend où il en était
+- Vous choisissez entre versions stables et versions d'essai dans les réglages

@@ -5,3 +5,4 @@ local.properties
 signature.properties
 .idea/
 .kotlin/
+.cxx/

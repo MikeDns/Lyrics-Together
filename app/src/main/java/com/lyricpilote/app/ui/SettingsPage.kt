@@ -42,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lyricpilote.app.BuildConfig
+import com.lyricpilote.app.listen.Step
 
 @Composable
 fun SettingsPage(ui: UiState, actions: Actions, host: Host, onSheet: (Sheet) -> Unit, onAsk: (Ask) -> Unit) = Column(
@@ -56,6 +57,7 @@ fun SettingsPage(ui: UiState, actions: Actions, host: Host, onSheet: (Sheet) -> 
         Look(ui, actions)
         Panel("Paroles") {
             Coverage(ui, actions)
+            if (ui.canListen) Listen(ui, actions) { onSheet(Sheet.Listen(null)) }
             Line(Icons.Rounded.TextFields, "Taille du texte", trailing = { TextSizes(ui.textSize, actions::setTextSize) })
             Toggle(Icons.Rounded.Lock, "Sur l'écran de verrouillage", "La ligne chantée, à la place de l'artiste", ui.lockLine, actions::setLockLine)
             Toggle(Icons.Rounded.TravelExplore, "Recherche automatique", "Seuls le titre et l'artiste sont envoyés, à lrclib.net", ui.autoSearch, actions::setAutoSearch)
@@ -66,6 +68,7 @@ fun SettingsPage(ui: UiState, actions: Actions, host: Host, onSheet: (Sheet) -> 
         Panel("Appli") {
             Line(Icons.Rounded.Refresh, "Chercher une mise à jour", "Version ${BuildConfig.VERSION_NAME}", actions::checkUpdate)
             Toggle(Icons.Rounded.NewReleases, "Me proposer les nouvelles versions", "À l'ouverture de l'appli", ui.autoUpdate, actions::setAutoUpdate)
+            Toggle(Icons.Rounded.Science, "Recevoir les versions d'essai", "Plus tôt, mais avec parfois des défauts. Sinon, seulement les stables", ui.trials, actions::setTrials)
             Line(Icons.Rounded.BugReport, "Signaler un problème", if (ui.crashed) "L'appli s'est fermée toute seule la dernière fois" else "Vous relisez tout avant d'envoyer", { onAsk(Ask.Report) })
         }
     }
@@ -124,6 +127,30 @@ private fun Coverage(ui: UiState, actions: Actions) {
         LinearProgressIndicator({ part }, Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 6.dp, end = 8.dp).height(8.dp), gapSize = 0.dp, drawStopIndicator = {})
         ui.batch?.let { Text("Recherche en cours : ${it.done} sur ${it.total}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
+}
+
+@Composable
+private fun Listen(ui: UiState, actions: Actions, onOpen: () -> Unit) {
+    val l = ui.listening
+    val n = ui.toHear.size
+    if (l == null) Line(Icons.Rounded.Hearing, "Retrouver en écoutant", if (n == 0) "Même si le nom du fichier est faux" else if (n == 1) "1 morceau pourrait y gagner ses paroles" else "$n morceaux pourraient y gagner leurs paroles", onOpen)
+    else Column(Modifier.padding(start = 20.dp, end = 12.dp, top = 6.dp, bottom = 10.dp)) { ListeningRow(l, actions, onOpen) }
+    if (ui.model != null) Toggle(Icons.Rounded.Autorenew, "Écouter sans demander", "Quand la recherche par le titre ne trouve rien", ui.autoListen, actions::setAutoListen)
+}
+
+@Composable
+fun ListeningBar(l: com.lyricpilote.app.listen.Listening, modifier: Modifier) =
+    if (l.measured) LinearProgressIndicator({ l.progress.coerceIn(0f, 1f) }, modifier) else LinearProgressIndicator(modifier)
+
+/** L'écoute en cours, ici et en haut de la bibliothèque. */
+@Composable
+fun ListeningRow(l: com.lyricpilote.app.listen.Listening, actions: Actions, onOpen: () -> Unit, modifier: Modifier = Modifier) = Row(modifier.fillMaxWidth().clickable(onClickLabel = "Voir les étapes", onClick = onOpen), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.weight(1f)) {
+        Text(l.title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(l.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        ListeningBar(l, Modifier.fillMaxWidth().padding(top = 4.dp))
+    }
+    TextButton(actions::stopListening) { Text("Arrêter") }
 }
 
 @Composable
@@ -190,15 +217,16 @@ private fun UpdateCard(u: Update, onClick: () -> Unit) = Row(
 ) {
     val ink = MaterialTheme.colorScheme.onPrimary
     Icon(Icons.Rounded.SystemUpdate, null, tint = ink)
-    Text(if (u.progress == null) "Version ${u.version} disponible" else "Téléchargement de la version ${u.version}", Modifier.weight(1f).padding(horizontal = 16.dp), ink, style = MaterialTheme.typography.titleMedium)
+    Text(if (u.progress == null) if (u.trial) "Version d'essai ${u.version} disponible" else "Version ${u.version} disponible" else "Téléchargement de la version ${u.version}", Modifier.weight(1f).padding(horizontal = 16.dp), ink, style = MaterialTheme.typography.titleMedium)
     Icon(Icons.Rounded.ChevronRight, null, tint = ink)
 }
 
 /** Proposée à l'ouverture : ce qui change, puis un seul geste. */
 @Composable
 fun NewVersion(u: Update, actions: Actions, close: () -> Unit) = Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
-    Text("La version ${u.version} est là", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+    Text(if (u.trial) "Essayer la version ${u.version} ?" else "La version ${u.version} est là", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
     Text("Vous avez la ${BuildConfig.VERSION_NAME}. Vos listes et vos réglages restent en place.", Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (u.trial) Text("C'est une version d'essai : elle peut avoir des défauts, et vous ne pourrez pas revenir à l'ancienne sans désinstaller l'appli.", Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodyMedium)
     Spacer(Modifier.height(16.dp))
     u.news.forEach { n ->
         Row(Modifier.padding(vertical = 5.dp)) {
@@ -209,7 +237,7 @@ fun NewVersion(u: Update, actions: Actions, close: () -> Unit) = Column(Modifier
     Spacer(Modifier.height(16.dp))
     if (u.progress == null) {
         Button(actions::installUpdate, Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(if (u.size > 0) "Installer, %.1f Mo".format(java.util.Locale.FRANCE, u.size / 1e6) else "Installer") }
-        TextButton({ actions.laterUpdate(); close() }, Modifier.fillMaxWidth().padding(top = 4.dp)) { Text("Plus tard") }
+        TextButton({ actions.laterUpdate(); close() }, Modifier.fillMaxWidth().padding(top = 4.dp)) { Text(if (u.trial) "Garder ma version" else "Plus tard") }
     } else {
         Text("Téléchargement : ${(u.progress * 100).toInt()} %", style = MaterialTheme.typography.bodyLarge)
         LinearProgressIndicator({ u.progress }, Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 20.dp).height(8.dp))

@@ -36,6 +36,8 @@ sealed interface Sheet {
     data object SleepTimer : Sheet
     data object Speed : Sheet
     data object NewVersion : Sheet
+    /** Retrouver les paroles en écoutant : ce morceau, ou tous si null. */
+    data class Listen(val track: Track?) : Sheet
 }
 
 /** Boîte de saisie : nouvelle playlist, nouveau nom, ou paroles à coller. */

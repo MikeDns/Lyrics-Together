@@ -52,6 +52,7 @@ import androidx.media3.common.Player
 import com.lyricpilote.app.core.Lrc
 import com.lyricpilote.app.data.LyricsDoc
 import com.lyricpilote.app.data.LyricsKind
+import com.lyricpilote.app.data.LyricsSource
 import kotlinx.coroutines.delay
 
 private val Soft = Color.White.copy(alpha = .75f)
@@ -84,13 +85,23 @@ fun PlayerScreen(ui: UiState, position: State<Long>, actions: Actions, onSheet: 
         CompositionLocalProvider(LocalContentColor provides Color.White, LocalAccent provides rememberAccent(art)) {
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), horizontalAlignment = Alignment.CenterHorizontally) {
                 TopBar(ui, pane, docked, actions, onSheet)
+                // Visible quel que soit le volet : on sait toujours où en est l'écoute.
+                ui.listening?.let { l ->
+                    Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().clickable(onClickLabel = "Voir les étapes") { onSheet(Sheet.Listen(track)) }.padding(horizontal = 24.dp, vertical = 6.dp)) {
+                        Text(l.title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (!low) Text(l.detail, color = Soft, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val bar = Modifier.fillMaxWidth().padding(top = 6.dp)
+                        if (l.measured) LinearProgressIndicator({ l.progress.coerceIn(0f, 1f) }, bar, LocalAccent.current, Color.White.copy(alpha = .2f), drawStopIndicator = {})
+                        else LinearProgressIndicator(bar, LocalAccent.current, Color.White.copy(alpha = .2f))
+                    }
+                }
                 val area = Modifier.weight(1f).widthIn(max = 640.dp).fillMaxWidth()
                 AnimatedContent(pane, area, transitionSpec = {
                     (fadeIn(tween(260, 60)) + scaleIn(tween(320), .94f)) togetherWith (fadeOut(tween(140)) + scaleOut(tween(200), .97f))
                 }, label = "volet") { shown ->
                     when (shown) {
                         Pane.ART -> ArtPane(ui, art, position, actions, Modifier.fillMaxSize()) { chosen = Pane.LYRICS }
-                        Pane.LYRICS -> LyricsArea(ui, position, actions, Modifier.fillMaxSize(), adjusting, onAdjust)
+                        Pane.LYRICS -> LyricsArea(ui, position, actions, Modifier.fillMaxSize(), adjusting, onAdjust) { onSheet(Sheet.Listen(track)) }
                         Pane.QUEUE -> QueuePane(ui, actions, Modifier.fillMaxSize())
                     }
                 }
@@ -187,7 +198,7 @@ private fun ArtPane(ui: UiState, art: Bitmap?, position: State<Long>, actions: A
         if (lines.isNotEmpty()) {
             Text(lines.getOrNull(at)?.text?.ifBlank { "♪" } ?: "♪", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(lines.getOrNull(at + 1)?.text.orEmpty(), Modifier.padding(top = 4.dp), color = Dim, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        } else Text(when (doc?.kind) {
+        } else Text(if (ui.hearsCurrent && doc?.kind != LyricsKind.PLAIN) "Les paroles arrivent" else when (doc?.kind) {
             LyricsKind.PLAIN -> "Lire les paroles"
             LyricsKind.INSTRUMENTAL -> "Morceau instrumental"
             LyricsKind.NOT_FOUND -> "Paroles introuvables"
@@ -261,10 +272,14 @@ private fun QueuePane(ui: UiState, actions: Actions, modifier: Modifier) {
 }
 
 @Composable
-private fun LyricsArea(ui: UiState, position: State<Long>, actions: Actions, modifier: Modifier, adjusting: Boolean, onAdjust: (Boolean) -> Unit) {
+private fun LyricsArea(ui: UiState, position: State<Long>, actions: Actions, modifier: Modifier, adjusting: Boolean, onAdjust: (Boolean) -> Unit, onListen: () -> Unit) {
     val size = listOf(21.sp, 27.sp, 34.sp)[ui.textSize.coerceIn(0, 2)]
     val timing = ui.timing
     if (timing != null) { TimingArea(timing, actions, size, modifier); return }
+    val doc = (ui.lyrics as? LyricsState.Ready)?.doc
+    if (ui.hearsCurrent && (doc == null || doc.kind == LyricsKind.NOT_FOUND)) {
+        Notice("Les paroles arrivent", "Elles s'afficheront ici dès que le téléphone aura fini d'écouter le morceau. Vous pouvez continuer à utiliser l'appli ou éteindre l'écran.", modifier) { Plain("Voir les étapes", onListen) }; return
+    }
     when (val s = ui.lyrics) {
         LyricsState.Loading -> Notice("Recherche des paroles…", null, modifier)
         LyricsState.Offline -> Notice("Pas de réponse du service de paroles", "Vérifiez la connexion, puis relancez la recherche.", modifier) { Plain("Chercher à nouveau", actions::searchAgain) }
@@ -273,7 +288,8 @@ private fun LyricsArea(ui: UiState, position: State<Long>, actions: Actions, mod
             LyricsKind.SYNCED -> Synced(s.doc, position, actions, size, modifier, adjusting, onAdjust)
             LyricsKind.PLAIN -> PlainText(s.doc, actions, size, modifier)
             LyricsKind.INSTRUMENTAL -> Notice("Morceau instrumental", "Il n'y a pas de paroles à suivre.", modifier)
-            LyricsKind.NOT_FOUND -> Notice("Paroles introuvables", "Essayez avec un autre titre, ou collez le texte depuis les options des paroles.", modifier) {
+            LyricsKind.NOT_FOUND -> Notice("Paroles introuvables", if (s.doc.source == LyricsSource.HEARD) "L'écoute n'a pas distingué de voix. Essayez avec un autre titre, ou collez le texte." else "Le nom du fichier ne suffit pas toujours. Essayez un autre titre, ou collez le texte depuis les options des paroles.", modifier) {
+                if (ui.canListen && s.doc.source != LyricsSource.HEARD) Button(onListen, Modifier.padding(bottom = 4.dp), colors = ButtonDefaults.buttonColors(LocalAccent.current, Color(0xFF17181A))) { Text("Écouter le morceau") }
                 Plain("Chercher autrement") { actions.searchChoices("${ui.current?.artist} ${ui.current?.title}".trim()) }
             }
         }
@@ -322,7 +338,7 @@ private fun Synced(doc: LyricsDoc, position: State<Long>, actions: Actions, text
         }
     }
     if (adjusting) ShiftBar(doc, actions) { if (doc.toCheck) actions.confirmTiming(); onAdjust(false) }
-    else if (doc.toCheck) TextButton({ onAdjust(true) }, Modifier.align(Alignment.CenterHorizontally)) { Text("Paroles décalées ? Régler", color = Soft) }
+    else if (doc.toCheck) TextButton({ onAdjust(true) }, Modifier.align(Alignment.CenterHorizontally)) { Text(if (doc.source == LyricsSource.HEARD && doc.about.isEmpty()) "Transcrit à l'écoute, des mots peuvent être faux" else "Paroles décalées ? Régler", color = Soft) }
 }
 
 private fun Modifier.fadingEdges() = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {

@@ -151,7 +151,7 @@ def head(title, lead):
 
 def closing(lang):
     return f'''<section class="cta-band"><div class="wrap closing-inner"><div><h2>{L(lang, "Installez-le sur votre téléphone", "Put it on your phone")}</h2>
-<p>{L(lang, "Un fichier de 2,3 Mo, sans compte ni publicité.", "A 2.3 MB file, no account, no ads.")}</p></div>
+<p>{L(lang, "Un fichier de 13 Mo, sans compte ni publicité.", "A 13 MB file, no account, no ads.")}</p></div>
 <div class="closing-cta">{button(lang)}</div></div></section>'''
 
 
@@ -227,7 +227,12 @@ def shots(lang):
                 + f'<section class="section-tight"><div class="wrap"><div class="gallery">{grid}</div></div></section>')
 
 
-NEWS = [("0.5.0", ("31 décembre 2026", "31 December 2026"), [
+NEWS = [("0.6.2", ("1er janvier 2027", "1 January 2027"), [
+            ("L'appli peut écouter un morceau pour en retrouver les paroles, même si le nom du fichier est faux.", "The app can listen to a song to find its lyrics, even when the file name is wrong."),
+            ("Un fichier qui enchaîne plusieurs chants reçoit les paroles de chacun.", "A file that strings several songs together gets the lyrics of each one."),
+            ("Les paroles se calent sur la voix, y compris un texte collé.", "Lyrics are timed to the voice, pasted text included."),
+            ("Les versions d'essai peuvent être proposées dans l'appli, à qui le demande.", "Trial versions can be offered in the app, if you ask for them.")]),
+        ("0.5.0", ("31 décembre 2026", "31 December 2026"), [
             ("Les réglages ont leur propre page, avec un aperçu des thèmes.", "Settings have their own page, with theme previews."),
             ("Les nouvelles versions sont proposées à l'ouverture.", "New versions are offered when you open the app."),
             ("Partage des paroles avec les lecteurs qui lisent les fichiers .lrc.", "Lyrics sharing with players that read .lrc files."),
@@ -252,13 +257,13 @@ FAQ = [
       "Download the .apk file on your phone and open it. The first time, Android asks you to let the browser install apps: allow it, then go back to the installation.")),
     (("Existe-t-il une version iPhone ?", "Is there an iPhone version?"), ("Non, Lyrics Together est une appli Android.", "No, Lyrics Together is an Android app.")),
     (("Les paroles d'un morceau sont introuvables.", "No lyrics for a song."),
-     ("Dans les options des paroles, cherchez avec un autre titre, ou collez le texte puis calez-le ligne par ligne. Certains morceaux ne sont dans aucune base.",
-      "From the lyrics options, search with another title, or paste the text and time it line by line. Some songs are in no database.")),
+     ("Touchez « Écouter le morceau » : le téléphone transcrit le chant, retrouve la chanson et cale les paroles. Il faut télécharger un modèle une fois, sur un téléphone 64 bits. Vous pouvez aussi chercher avec un autre titre ou coller le texte.",
+      "Tap “Écouter le morceau” (listen to the song): the phone transcribes the singing, finds the song and times its lyrics. It needs a one-time model download and a 64-bit phone. You can also search with another title or paste the text.")),
     (("Les paroles arrivent trop tôt ou trop tard.", "Lyrics come too early or too late."),
      ("Options des paroles, « Décaler toutes les paroles », puis touchez la ligne que vous entendez.", "In the lyrics options, choose to shift all lyrics, then tap the line you hear.")),
     (("Ma musique est-elle envoyée quelque part ?", "Is my music sent anywhere?"),
-     ("Non. Seuls le titre et l'artiste partent vers lrclib.net pour chercher les paroles, et la recherche automatique peut être coupée.",
-      "No. Only title and artist go to lrclib.net to look up lyrics, and automatic search can be turned off.")),
+     ("Non. Seuls le titre et l'artiste partent vers lrclib.net pour chercher les paroles, avec quelques mots du refrain si vous faites écouter un morceau. La recherche automatique peut être coupée.",
+      "No. Only title and artist go to lrclib.net to look up lyrics, plus a few words of the chorus if you have a song listened to. Automatic search can be turned off.")),
     (("Comment se font les mises à jour ?", "How do updates work?"),
      ("L'appli les vérifie à l'ouverture et vous les propose. Vous pouvez aussi toucher « Chercher une mise à jour » dans les réglages.",
       "The app checks when you open it and offers them. You can also check from the settings.")),
@@ -293,10 +298,10 @@ def prose(lang, key, title, lead, description, sections):
 
 
 def privacy(lang):
-    return prose(lang, "privacy", L(lang, "Confidentialité", "Privacy"), L(lang, "Ce que l'appli et ce site font de vos données. Mise à jour : 31 décembre 2026.", "What the app and this site do with your data. Updated 31 December 2026."),
+    return prose(lang, "privacy", L(lang, "Confidentialité", "Privacy"), L(lang, "Ce que l'appli et ce site font de vos données. Mise à jour : 1er janvier 2027.", "What the app and this site do with your data. Updated 1 January 2027."),
                  L(lang, "Politique de confidentialité de Lyrics Together.", "Lyrics Together privacy policy."), [
-        (("L'appli", "The app"), ("<p>Pas de compte, pas de publicité, pas de mesure d'audience. Vos listes, réglages et paroles restent sur le téléphone, et l'audio n'en sort jamais.</p><p>Elle se connecte à lrclib.net avec le titre et l'artiste pour chercher paroles et albums, et à GitHub pour les nouvelles versions et leurs règles. La recherche automatique et la proposition des mises à jour se coupent dans les réglages.</p><p>Un signalement de problème ne part que si vous l'envoyez : vous le relisez, puis choisissez par où.</p>",
-                                  "<p>No account, no ads, no analytics. Your playlists, settings and lyrics stay on the phone, and audio never leaves it.</p><p>It connects to lrclib.net with title and artist to find lyrics and albums, and to GitHub for new versions and their rules. Automatic search and update prompts can be turned off in the settings.</p><p>A problem report only leaves if you send it: you read it, then choose how.</p>")),
+        (("L'appli", "The app"), ("<p>Pas de compte, pas de publicité, pas de mesure d'audience. Vos listes, réglages et paroles restent sur le téléphone, et l'audio n'en sort jamais.</p><p>Elle se connecte à lrclib.net avec le titre et l'artiste pour chercher paroles et albums, et à GitHub pour les nouvelles versions et leurs règles. Si vous faites écouter un morceau, la transcription se fait sur le téléphone ; seuls quelques mots qui reviennent dans le chant sont envoyés à lrclib.net, et le modèle est téléchargé depuis huggingface.co. La recherche automatique et la proposition des mises à jour se coupent dans les réglages.</p><p>Un signalement de problème ne part que si vous l'envoyez : vous le relisez, puis choisissez par où.</p>",
+                                  "<p>No account, no ads, no analytics. Your playlists, settings and lyrics stay on the phone, and audio never leaves it.</p><p>It connects to lrclib.net with title and artist to find lyrics and albums, and to GitHub for new versions and their rules. If you have a song listened to, it is transcribed on the phone; only a few recurring words of the singing are sent to lrclib.net, and the model is downloaded from huggingface.co. Automatic search and update prompts can be turned off in the settings.</p><p>A problem report only leaves if you send it: you read it, then choose how.</p>")),
         (("Ce site", "This site"), ("<p>Il est hébergé par GitHub Pages ; GitHub reçoit l'adresse IP des visiteurs pour livrer les pages. Votre navigateur interroge l'API publique de GitHub pour connaître la dernière version. Aucun cookie ; seul le choix du thème est gardé dans votre navigateur.</p>",
                                     "<p>It is hosted on GitHub Pages; GitHub receives visitors' IP addresses to serve pages. Your browser queries GitHub's public API to get the latest version. No cookies; only your theme choice is kept in your browser.</p>")),
         (("Vos droits", "Your rights"), (f"<p>Pour toute question, écrivez par la <a href=\"{CONTACT}\">page Contact</a>. Vous pouvez aussi saisir la CNIL.</p>",

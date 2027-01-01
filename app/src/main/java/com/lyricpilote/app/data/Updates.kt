@@ -21,7 +21,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 
-data class Release(val version: String, val url: String, val sha256: String, val size: Long, val news: List<String> = emptyList())
+data class Release(val version: String, val url: String, val sha256: String, val size: Long, val news: List<String> = emptyList(), val trial: Boolean = false)
 
 /**
  * Deux niveaux : les règles (des listes de mots) se mettent à jour en silence, l'appli après un appui.
@@ -31,6 +31,7 @@ class Updates(
     private val context: Context,
     private val api: String = "https://api.github.com/repos/MikeDns/Lyrics-Together/releases/latest",
     private val rulesUrl: String = "https://raw.githubusercontent.com/MikeDns/Lyrics-Together/main/regles.json",
+    private val all: String = "https://api.github.com/repos/MikeDns/Lyrics-Together/releases?per_page=20",
 ) {
     private val rulesFile = File(context.filesDir, "regles.json")
 
@@ -46,18 +47,25 @@ class Updates(
         true
     }
 
-    /** La dernière version publiée si elle est plus récente que celle-ci. */
-    suspend fun latest(): Release? = withContext(Dispatchers.IO) {
+    /** La dernière version stable, ou la dernière tout court avec [trials], si elle est plus récente que celle-ci. */
+    suspend fun latest(trials: Boolean = false): Release? = withContext(Dispatchers.IO) {
         try {
-            val j = JSONObject(text(api) ?: return@withContext null)
-            val version = j.getString("tag_name").removePrefix("v")
-            if (!isNewer(version, BuildConfig.VERSION_NAME)) return@withContext null
-            val assets = j.getJSONArray("assets")
-            (0 until assets.length()).map { assets.getJSONObject(it) }.firstOrNull { it.getString("name").endsWith(".apk") }?.let {
-                val digest = it.optString("digest").removePrefix("sha256:")
-                if (digest.length != 64) null else Release(version, it.getString("browser_download_url"), digest, it.getLong("size"), news(j.optString("body")))
-            }
+            if (!trials) return@withContext release(JSONObject(text(api) ?: return@withContext null))
+            val list = JSONArray(text(all) ?: return@withContext null)
+            (0 until list.length()).map(list::getJSONObject).filter { !it.optBoolean("draft") }.mapNotNull(::release)
+                // À numéro égal, la stable passe devant l'essai dont elle vient.
+                .reduceOrNull { a, b -> if (isNewer(b.version, a.version) || b.version == a.version && a.trial) b else a }
         } catch (e: JSONException) { throw IOException("Réponse illisible", e) }
+    }
+
+    private fun release(j: JSONObject): Release? {
+        val version = j.getString("tag_name").removePrefix("v").removeSuffix("-essai")
+        if (!isNewer(version, BuildConfig.VERSION_NAME)) return null
+        val assets = j.getJSONArray("assets")
+        return (0 until assets.length()).map { assets.getJSONObject(it) }.firstOrNull { it.getString("name").endsWith(".apk") }?.let {
+            val digest = it.optString("digest").removePrefix("sha256:")
+            if (digest.length != 64) null else Release(version, it.getString("browser_download_url"), digest, it.getLong("size"), news(j.optString("body")), j.optBoolean("prerelease"))
+        }
     }
 
     suspend fun download(r: Release, progress: (Float) -> Unit): File = withContext(Dispatchers.IO) {

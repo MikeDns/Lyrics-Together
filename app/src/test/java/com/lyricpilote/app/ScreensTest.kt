@@ -12,6 +12,7 @@ import com.lyricpilote.app.core.Candidate
 import com.lyricpilote.app.core.Lrc
 import com.lyricpilote.app.data.*
 import com.lyricpilote.app.ui.*
+import com.lyricpilote.app.listen.*
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -49,6 +50,7 @@ class FakeActions : Actions {
     override fun pick(candidate: Candidate) = log("pick ${candidate.id}"); override fun paste(text: String) = log("paste $text")
     override fun saveForOtherPlayers() = log("export"); override fun startTiming() = log("timing"); override fun markLine() = log("mark")
     override fun undoLine() = log("undo"); override fun finishTiming() = log("finish"); override fun cancelTiming() = log("cancel")
+    override fun listen(track: Track?, model: Model) = log("ecoute ${track?.title} $model"); override fun stopListening() = log("n'ecoute plus"); override fun deleteModel() = log("sans modele"); override fun setAutoListen(on: Boolean) = log("ecoute auto $on")
     override fun searchMissing() = log("missing"); override fun stopBatch() = log("stop"); override fun setAutoSearch(on: Boolean) = log("auto $on"); override fun messageShown() = log("shown")
     override fun setSpeed(speed: Float) = log("speed $speed"); override fun sleepIn(minutes: Int?) = log("sleep $minutes"); override fun sleepAtEnd() = log("sleep fin")
     override fun playNext(track: Track) = log("ensuite ${track.title}"); override fun enqueue(track: Track) = log("file ${track.title}"); override fun jumpTo(index: Int) = log("jump $index")
@@ -56,7 +58,7 @@ class FakeActions : Actions {
     override fun toggleFavorite(track: Track) = log("coeur ${track.title}"); override fun createPlaylist(name: String, first: Track?) = log("creer $name ${first?.title}")
     override fun renamePlaylist(id: Long, name: String) = log("renommer $id $name"); override fun deletePlaylist(id: Long) = log("supprimer $id")
     override fun addToPlaylist(id: Long, track: Track) = log("ajouter $id ${track.title}"); override fun removeFromPlaylist(id: Long, track: Track) = log("retirer $id ${track.title}")
-    override fun setAutoUpdate(on: Boolean) = log("maj $on"); override fun checkUpdate() = log("verifier"); override fun installUpdate() = log("installer"); override fun laterUpdate() = log("plus tard"); override fun offerShown() { log("propose") }; override fun stopSharing() = log("ne partage plus"); override fun report(text: String) = log("signale $text"); override fun setLockLine(on: Boolean) = log("verrou $on"); override fun setLook(look: Look) = log("look ${look.mode} ${look.palette} ${look.black}"); override fun setTextSize(size: Int) = log("taille $size")
+    override fun setAutoUpdate(on: Boolean) = log("maj $on"); override fun setTrials(on: Boolean) = log("essais $on"); override fun checkUpdate() = log("verifier"); override fun installUpdate() = log("installer"); override fun laterUpdate() = log("plus tard"); override fun offerShown() { log("propose") }; override fun stopSharing() = log("ne partage plus"); override fun report(text: String) = log("signale $text"); override fun setLockLine(on: Boolean) = log("verrou $on"); override fun setLook(look: Look) = log("look ${look.mode} ${look.palette} ${look.black}"); override fun setTextSize(size: Int) = log("taille $size")
 }
 
 private val demo = """
@@ -234,6 +236,49 @@ class Screens3Test : ScreenBase() {
         rule.onNodeWithContentDescription("Pochette").performTouchInput { swipeRight() }; rule.waitForIdle(); assertEquals("previous", actions.calls.last())
         rule.onNodeWithContentDescription("Pochette").performTouchInput { swipeDown(startY = top, endY = top + 60f, durationMillis = 600) }; rule.waitForIdle(); assertEquals(2, actions.calls.size)
         rule.onNodeWithContentDescription("Pochette").performTouchInput { swipeDown() }; rule.waitForIdle(); assertEquals("expand false", actions.calls.last())
+    }
+}
+
+class ListenTest : ScreenBase() {
+    private val missing = LyricsState.Ready(LyricsDoc(LyricsKind.NOT_FOUND, LyricsSource.ONLINE))
+    @Test fun `un morceau introuvable propose l'ecoute`() {
+        show(phone, state().copy(expanded = true, canListen = true, lyrics = missing)); lyrics(); shot("43-introuvable-ecoute")
+        rule.onNodeWithText("Écouter le morceau").performClick(); rule.waitForIdle(); shot("44-ecoute")
+        rule.onNodeWithText("Léger, 160 Mo").performClick(); rule.onNodeWithText("Télécharger et écouter").performClick()
+        assertEquals(listOf("ecoute ALIVE LIGHT"), actions.calls)
+        // La feuille reste ouverte et montre chaque étape, jusqu'au résultat.
+        val t = tracks()[0]; val size = Model.LIGHT.size
+        ui.value = ui.value.copy(listening = Listening(Step.DOWNLOAD, .4f, 0, 1, t, size, 130_000)); rule.waitForIdle()
+        rule.onAllNodesWithText("64 sur 160 Mo, encore 2 min environ")[0].assertExists(); shot("48-telechargement")
+        ui.value = ui.value.copy(model = Model.LIGHT, listening = Listening(Step.LISTEN, .4f, 0, 1, t)); rule.waitForIdle(); shot("49-etape-ecoute")
+        rule.onNodeWithText("Continuer en arrière-plan").performClick(); rule.waitForIdle(); shot("50-lecteur-ecoute")
+        rule.onNodeWithText("Voir les étapes").performClick(); rule.waitForIdle()
+        ui.value = ui.value.copy(listening = null, outcome = Outcome("2 chansons trouvées", "ALIVE : Un chant, Une voix ; Un autre, Une voix")); rule.waitForIdle(); shot("51-resultat")
+        rule.onNodeWithText("Terminé").performClick(); rule.waitForIdle(); rule.onNodeWithText("Terminé").assertDoesNotExist()
+    }
+    @Test fun `un telechargement coupe se reprend`() {
+        show(phone, state().copy(expanded = true, canListen = true, lyrics = missing, received = mapOf(Model.PRECISE to 120_000_000L))); lyrics()
+        rule.onNodeWithText("Écouter le morceau").performClick(); rule.waitForIdle(); shot("52-reprise")
+        rule.onNodeWithText("Reprendre et écouter").performClick(); rule.waitForIdle()
+        ui.value = ui.value.copy(outcome = Outcome("Téléchargement interrompu", "Vérifiez la connexion.", true)); rule.waitForIdle()
+        rule.onNodeWithText("Relancer").performClick(); rule.waitForIdle(); rule.onNodeWithText("Reprendre et écouter").assertExists()
+    }
+    @Test fun `une version d'essai se choisit`() {
+        show(phone, state().copy(offer = true, update = Update("9.9.1", news = listOf("Le téléchargement se suit"), size = 13_000_000, trial = true))); rule.waitForIdle(); shot("53-essai")
+        rule.onNodeWithText("Garder ma version").performClick(); rule.waitForIdle(); assertTrue("plus tard" in actions.calls)
+        ui.value = ui.value.copy(update = null, offer = false, page = Page.Settings); rule.waitForIdle()
+        rule.onNodeWithText("Recevoir les versions d'essai").performScrollTo().performClick(); assertEquals("essais true", actions.calls.last())
+    }
+    @Test fun `l'ecoute se suit partout`() {
+        val t = tracks()[0]
+        show(phone, state().copy(canListen = true, model = Model.PRECISE, listening = Listening(Step.LISTEN, .4f, 2, 9, t))); shot("45-ecoute-en-cours")
+        ui.value = ui.value.copy(page = Page.Settings); rule.waitForIdle(); rule.onNodeWithText("Écouter sans demander").performScrollTo(); rule.waitForIdle(); shot("46-reglages-ecoute")
+        rule.onNodeWithText("Arrêter").performClick(); assertEquals("n'ecoute plus", actions.calls.last())
+        ui.value = ui.value.copy(listening = null); rule.waitForIdle(); rule.onNodeWithText("3 morceaux pourraient y gagner leurs paroles").performClick(); rule.waitForIdle(); shot("47-tout-ecouter")
+        rule.onNodeWithText("Écouter 3 morceaux").performClick(); assertEquals("ecoute null PRECISE", actions.calls.last())
+    }
+    @Test fun `un telephone 32 bits ne propose rien`() {
+        show(phone, state().copy(expanded = true, lyrics = missing)); lyrics(); rule.onNodeWithText("Écouter le morceau").assertDoesNotExist()
     }
 }
 

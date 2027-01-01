@@ -99,6 +99,7 @@ private fun ColumnScope.Home(ui: UiState, actions: Actions, pager: PagerState, o
     }
     ui.update?.takeIf { it.progress != null }?.let { UpdateRow(it) }
     ui.batch?.let { BatchRow(it, actions) }
+    ui.listening?.let { ListeningRow(it, actions, { onSheet(Sheet.Listen(null)) }, Modifier.padding(start = 20.dp, end = 8.dp)) }
     if (ui.loading) CircularProgressIndicator(Modifier.padding(24.dp).size(28.dp))
     else HorizontalPager(pager, Modifier.weight(1f)) { i ->
         when (Tab.entries[i]) {

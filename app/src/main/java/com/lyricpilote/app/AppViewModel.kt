@@ -17,6 +17,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.lyricpilote.app.core.*
 import com.lyricpilote.app.data.*
+import com.lyricpilote.app.listen.*
 import com.lyricpilote.app.playback.PlaybackService
 import com.lyricpilote.app.ui.*
 import kotlinx.coroutines.*
@@ -29,7 +30,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), Actions {
     private val lyrics = LyricsRepository(LyricsStore(app), LyricsFolder(app), LrcLib())
     private val prefs = app.getSharedPreferences("reglages", 0)
     private val _ui = MutableStateFlow(UiState(folder = lyrics.folder.label, autoSearch = prefs.getBoolean("auto", true),
-        lockLine = prefs.getBoolean(PlaybackService.ON, true), autoUpdate = prefs.getBoolean("maj", true),
+        lockLine = prefs.getBoolean(PlaybackService.ON, true), autoUpdate = prefs.getBoolean("maj", true), trials = prefs.getBoolean("essais", false),
         look = Look(Mode.entries.find { it.name == prefs.getString("mode", null) } ?: Mode.SYSTEM, Palette.entries.find { it.name == prefs.getString("palette", null) } ?: Palette.COVER, prefs.getBoolean("noir", false)),
         textSize = prefs.getInt("taille", 1), sort = Sort.entries[prefs.getInt("tri", 0).coerceIn(Sort.entries.indices)]))
     val ui = _ui.asStateFlow()
@@ -68,7 +69,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), Actions {
         if (!_ui.value.autoUpdate || now - lastCheck in 0 until HOUR) return
         try {
             if (updates.refreshRules()) refresh()
-            offer(updates.latest())
+            offer(updates.latest(_ui.value.trials))
             lastCheck = now
             val later = prefs.getString("majPlusTard", null) == release?.version && now - prefs.getLong("majPlusTardLe", 0) in 0 until 48 * HOUR
             if (release != null && !later) _ui.update { it.copy(offer = true) }
@@ -79,18 +80,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app), Actions {
 
     override fun setAutoUpdate(on: Boolean) { prefs.edit { putBoolean("maj", on) }; _ui.update { it.copy(autoUpdate = on) } }
 
+    override fun setTrials(on: Boolean) { prefs.edit { putBoolean("essais", on) }; _ui.update { it.copy(trials = on) }; if (on) checkUpdate() else if (release?.trial == true) offer(null) }
+
     override fun checkUpdate() {
         if (updateJob?.isActive == true) return
         updateJob = viewModelScope.launch {
             try {
                 if (updates.refreshRules()) refresh()
-                offer(updates.latest())
+                // Demandée à la main, une version d'essai est proposée même à qui suit les stables : il choisit.
+                offer(updates.latest(_ui.value.trials) ?: updates.latest(true))
                 if (release != null) _ui.update { it.copy(offer = true) } else say("L'appli est à jour.")
             } catch (_: IOException) { say("Impossible de vérifier : pas de réponse de GitHub.") }
         }
     }
 
-    private fun shown(r: Release, progress: Float? = null) = Update(r.version, progress, r.news, r.size)
+    private fun shown(r: Release, progress: Float? = null) = Update(r.version, progress, r.news, r.size, r.trial)
     override fun offerShown() = _ui.update { it.copy(offer = false) }
     override fun laterUpdate() = prefs.edit { putString("majPlusTard", release?.version); putLong("majPlusTardLe", System.currentTimeMillis()) }
     fun resumed() { viewModelScope.launch { autoCheck() } }
@@ -108,7 +112,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app), Actions {
         }
     }
 
+    // Écoute des morceaux
+
+    private val models = Models(app)
+    /** Déjà confiés à l'écoute automatique : un fichier illisible ne revient pas à chaque ouverture. */
+    private val tried = HashSet<String>()
+    private var stopped = false
+
     init {
+        _ui.update { it.copy(canListen = Engine.available, model = models.installed(), suited = ListenService.suited(app), autoListen = prefs.getBoolean("ecoute", true)) }
+        viewModelScope.launch { ListenService.state.collect { l -> _ui.update { it.copy(listening = l, received = if (l == null) models.received() else it.received, model = if (l == null || it.model == null && l.step == Step.LISTEN) models.installed() else it.model) } } }
+        viewModelScope.launch { ListenService.outcome.collect { o -> _ui.update { it.copy(outcome = o) }; if (o != null) say("${o.title}. ${o.detail}") } }
+        viewModelScope.launch { ListenService.results.collect { (t, doc) -> show(t, doc); shareAll() } }
         if (reports.lastCrash() != null) _ui.update { it.copy(crashed = true) }
         viewModelScope.launch { Updates.results.collect(::say) }
         prefs.registerOnSharedPreferenceChangeListener(onPrefs)
@@ -144,6 +159,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app), Actions {
                 delay(80)
             }
         }
+    }
+
+    override fun listen(track: Track?, model: Model) {
+        stopped = false
+        val todo = if (track != null) listOf(track) else _ui.value.toHear
+        if (todo.isEmpty()) { say("Tous les morceaux ont déjà été écoutés."); return }
+        // Rien ne doit rester sur « Démarrage » : sans signe de vie, on le dit.
+        viewModelScope.launch {
+            delay(10_000)
+            if (ListenService.state.value == null && ListenService.outcome.value == null) ListenService.outcome.value = Outcome("L'écoute n'a pas démarré", "Relancez. Si cela recommence, signalez-le depuis les réglages.", true)
+        }
+        if (!ListenService.start(getApplication(), todo, _ui.value.model ?: model)) _ui.update { it.copy(outcome = Outcome("Écoute impossible", "Android a refusé de la lancer. Rouvrez l'appli, puis relancez.", true)) }
+    }
+    override fun stopListening() { stopped = true; ListenService.stop(getApplication()) }
+    override fun deleteModel() { stopListening(); models.delete(); _ui.update { it.copy(model = null, received = emptyMap()) } }
+    override fun setAutoListen(on: Boolean) { prefs.edit { putBoolean("ecoute", on) }; _ui.update { it.copy(autoListen = on) } }
+
+    /** Après une recherche, sans rien demander : le modèle est là, donc la fonction a été choisie. */
+    private fun listenToRest() {
+        val s = _ui.value
+        val todo = s.toHear.filter { it.key !in tried }
+        if (!s.canListen || !s.autoListen || stopped || s.model == null || s.listening != null || todo.isEmpty()) return
+        if (ListenService.start(getApplication(), todo, s.model)) tried += todo.map { it.key }
     }
 
     override fun onCleared() { controller?.release() }
@@ -221,8 +259,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app), Actions {
 
     private suspend fun readStatuses(tracks: List<Track>) {
         if (lyrics.folder.tree != null) lyrics.folder.refresh()
-        val statuses = tracks.associate { it.key to status(lyrics.local(it)) }
-        _ui.update { it.copy(statuses = statuses) }
+        val docs = tracks.associate { it.key to lyrics.local(it) }
+        _ui.update { it.copy(statuses = docs.mapValues { (_, d) -> status(d) }, heard = docs.filterValues { d -> d?.source == LyricsSource.HEARD }.keys) }
         shareAll()
     }
 
@@ -402,7 +440,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), Actions {
     }
 
     private fun show(track: Track, doc: LyricsDoc) {
-        _ui.update { it.copy(statuses = it.statuses + (track.key to status(doc))) }
+        _ui.update { it.copy(statuses = it.statuses + (track.key to status(doc)), heard = if (doc.source == LyricsSource.HEARD) it.heard + track.key else it.heard - track.key) }
         showIfCurrent(track, LyricsState.Ready(doc))
         PlaybackService.lyricsChanged()
     }
@@ -523,7 +561,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), Actions {
         if (batchJob?.isActive == true) return
         batchJob = viewModelScope.launch {
             val todo = _ui.value.tracks.filter { _ui.value.statuses[it.key].let { s -> s == null || s == LyricStatus.UNKNOWN || !auto && s == LyricStatus.MISSING } }
-            if (todo.isEmpty()) return@launch
+            if (todo.isEmpty()) { listenToRest(); return@launch }
             var found = 0
             var failures = 0
             for ((i, t) in todo.withIndex()) {
@@ -544,6 +582,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), Actions {
             }
             _ui.update { it.copy(batch = null) }
             shareAll()
+            listenToRest()
             if (!auto) say(if (found == 0) "Aucune nouvelle parole trouvée." else if (found == 1) "1 morceau complété." else "$found morceaux complétés.")
         }
     }

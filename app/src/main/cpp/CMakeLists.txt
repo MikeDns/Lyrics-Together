@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.22)
+project(ecoute C)
+add_library(ecoute SHARED ecoute.c)
+target_include_directories(ecoute PRIVATE ${MOTEUR})
+target_link_libraries(ecoute ${MOTEUR}/jniLibs/${ANDROID_ABI}/libsherpa-onnx-c-api.so)
+target_link_options(ecoute PRIVATE -Wl,-z,max-page-size=16384 -Wl,--allow-shlib-undefined)

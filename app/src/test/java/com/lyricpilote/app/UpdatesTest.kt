@@ -25,13 +25,23 @@ import java.security.MessageDigest
 class UpdatesTest {
     private val app = ApplicationProvider.getApplicationContext<Application>()
     private val server = MockWebServer().apply { start() }
-    private val updates = Updates(app, server.url("/api").toString(), server.url("/regles").toString())
+    private val updates = Updates(app, server.url("/api").toString(), server.url("/regles").toString(), server.url("/toutes").toString())
     private fun reply(body: String, code: Int = 200) = server.enqueue(MockResponse().setResponseCode(code).setBody(body))
     @After fun end() { server.shutdown(); Rules.current = Rules() }
 
     @Test fun `compare les versions`() {
         assertTrue(Updates.isNewer("0.10.0", "0.9.9")); assertTrue(Updates.isNewer("1.0", "0.9.9")); assertFalse(Updates.isNewer("0.3.0", "0.3.0"))
         assertFalse(Updates.isNewer("0.2.9", "0.3")); assertFalse(Updates.isNewer("0.4.0-essai", "0.3.0")); assertFalse(Updates.isNewer("bidon", "0.1"))
+    }
+
+    @Test fun `une version d'essai seulement si on la demande`() = runBlocking {
+        fun json(tag: String, trial: Boolean, draft: Boolean = false) = """{"tag_name":"$tag","prerelease":$trial,"draft":$draft,"assets":[{"name":"x.apk","browser_download_url":"u","size":9,"digest":"sha256:${"a".repeat(64)}"}]}"""
+        reply("[${json("v99.3.0", false, true)},${json("v99.2.0-essai", true)},${json("v99.1.0", false)}]")
+        updates.latest(true)!!.let { assertEquals("99.2.0", it.version); assertTrue(it.trial) }
+        assertEquals("/toutes", server.takeRequest().path)
+        reply("[${json("v99.2.0-essai", true)},${json("v99.2.0", false)}]"); assertFalse("la stable d'abord", updates.latest(true)!!.trial)
+        reply(json("v99.1.0", false)); assertEquals("99.1.0", updates.latest()!!.version)
+        reply("[]"); assertNull(updates.latest(true))
     }
 
     @Test fun `trouve la derniere version`() = runBlocking {
