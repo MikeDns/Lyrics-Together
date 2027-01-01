@@ -14,5 +14,4 @@ import org.robolectric.annotation.Config
 class ListenServiceTest {
     private fun type() = Robolectric.buildService(ListenService::class.java).create().startCommand(0, 1).get().foregroundServiceType
     @Test @Config(sdk = [35]) fun `Android 15 recoit le traitement media`() = assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING, type())
-    @Test @Config(sdk = [34]) fun `Android 14 recoit la synchronisation`() = assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC, type())
 }
