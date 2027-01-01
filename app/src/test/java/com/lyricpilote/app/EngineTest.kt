@@ -11,6 +11,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -20,6 +21,7 @@ import java.nio.ByteOrder
  * Il faut ecoute.c compilé pour l'ordinateur et son dossier dans LYRIC_ENGINE_LIB. Le résultat va dans build/ecoute.txt.
  */
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
 class EngineTest {
     @Test fun `du son aux paroles`() = runBlocking {
         val at = System.getenv("LYRIC_ENGINE"); assumeTrue(at != null)
