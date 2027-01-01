@@ -14,6 +14,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.SystemClock
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -37,16 +38,27 @@ class ListenService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val type = when { Build.VERSION.SDK_INT >= 35 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING; Build.VERSION.SDK_INT >= 29 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC; else -> 0 }
-        try { ServiceCompat.startForeground(this, ID, notification(state.value), type) }
-        catch (_: IllegalStateException) { finish(); return START_NOT_STICKY } // Android refuse si l'appli vient de passer à l'arrière-plan.
+        if (!foreground()) { end(Outcome("Écoute impossible", "Android a refusé de la lancer. Gardez l'appli ouverte, puis relancez.", true)); finish(); return START_NOT_STICKY }
         if (intent?.action == STOP) { outcome.value = STOPPED; finish() }
         else if (job?.isActive != true) job = scope.launch {
-            work()
+            try { work() }
+            catch (e: CancellationException) { throw e }
+            catch (e: Throwable) { Log.w("Ecoute", e); end(Outcome("Écoute interrompue", "Une erreur inattendue l'a arrêtée (${e.javaClass.simpleName}). Relancez, et signalez-la si elle revient.", true)) }
             // Une tâche annulée a déjà fait son ménage : le refaire viderait la file d'une écoute relancée entre-temps.
             withContext(Dispatchers.Main) { finish() }
         }
         return START_NOT_STICKY
+    }
+
+    /**
+     * Sans passer par ServiceCompat : il efface le type « traitement média », et Android refuse alors le service.
+     * Chaque type a son propre quota d'heures : si l'un est refusé, l'autre peut encore passer.
+     */
+    private fun foreground(): Boolean {
+        val n = notification(state.value)
+        if (Build.VERSION.SDK_INT < 29) { startForeground(ID, n); return true }
+        val types = if (Build.VERSION.SDK_INT >= 35) listOf(ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) else listOf(ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        return types.any { t -> try { startForeground(ID, n, t); true } catch (e: IllegalStateException) { Log.w("Ecoute", e); false } catch (e: SecurityException) { Log.w("Ecoute", e); false } }
     }
 
     /** Android limite ces travaux à quelques heures par jour. */

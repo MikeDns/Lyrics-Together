@@ -165,6 +165,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app), Actions {
         stopped = false
         val todo = if (track != null) listOf(track) else _ui.value.toHear
         if (todo.isEmpty()) { say("Tous les morceaux ont déjà été écoutés."); return }
+        // Rien ne doit rester sur « Démarrage » : sans signe de vie, on le dit.
+        viewModelScope.launch {
+            delay(10_000)
+            if (ListenService.state.value == null && ListenService.outcome.value == null) ListenService.outcome.value = Outcome("L'écoute n'a pas démarré", "Relancez. Si cela recommence, signalez-le depuis les réglages.", true)
+        }
         if (!ListenService.start(getApplication(), todo, _ui.value.model ?: model)) _ui.update { it.copy(outcome = Outcome("Écoute impossible", "Android a refusé de la lancer. Rouvrez l'appli, puis relancez.", true)) }
     }
     override fun stopListening() { stopped = true; ListenService.stop(getApplication()) }

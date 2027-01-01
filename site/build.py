@@ -227,7 +227,7 @@ def shots(lang):
                 + f'<section class="section-tight"><div class="wrap"><div class="gallery">{grid}</div></div></section>')
 
 
-NEWS = [("0.6.1", ("1er janvier 2027", "1 January 2027"), [
+NEWS = [("0.6.2", ("1er janvier 2027", "1 January 2027"), [
             ("L'appli peut écouter un morceau pour en retrouver les paroles, même si le nom du fichier est faux.", "The app can listen to a song to find its lyrics, even when the file name is wrong."),
             ("Un fichier qui enchaîne plusieurs chants reçoit les paroles de chacun.", "A file that strings several songs together gets the lyrics of each one."),
             ("Les paroles se calent sur la voix, y compris un texte collé.", "Lyrics are timed to the voice, pasted text included."),
