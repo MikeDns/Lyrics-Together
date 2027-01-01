@@ -42,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lyricpilote.app.BuildConfig
+import com.lyricpilote.app.listen.Step
 
 @Composable
 fun SettingsPage(ui: UiState, actions: Actions, host: Host, onSheet: (Sheet) -> Unit, onAsk: (Ask) -> Unit) = Column(
@@ -56,6 +57,7 @@ fun SettingsPage(ui: UiState, actions: Actions, host: Host, onSheet: (Sheet) -> 
         Look(ui, actions)
         Panel("Paroles") {
             Coverage(ui, actions)
+            if (ui.canListen) Listen(ui, actions) { onSheet(Sheet.Listen(null)) }
             Line(Icons.Rounded.TextFields, "Taille du texte", trailing = { TextSizes(ui.textSize, actions::setTextSize) })
             Toggle(Icons.Rounded.Lock, "Sur l'écran de verrouillage", "La ligne chantée, à la place de l'artiste", ui.lockLine, actions::setLockLine)
             Toggle(Icons.Rounded.TravelExplore, "Recherche automatique", "Seuls le titre et l'artiste sont envoyés, à lrclib.net", ui.autoSearch, actions::setAutoSearch)
@@ -124,6 +126,25 @@ private fun Coverage(ui: UiState, actions: Actions) {
         LinearProgressIndicator({ part }, Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 6.dp, end = 8.dp).height(8.dp), gapSize = 0.dp, drawStopIndicator = {})
         ui.batch?.let { Text("Recherche en cours : ${it.done} sur ${it.total}", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
+}
+
+@Composable
+private fun Listen(ui: UiState, actions: Actions, onOpen: () -> Unit) {
+    val l = ui.listening
+    val n = ui.toHear.size
+    if (l == null) Line(Icons.Rounded.Hearing, "Retrouver en écoutant", if (n == 0) "Même si le nom du fichier est faux" else if (n == 1) "1 morceau pourrait y gagner ses paroles" else "$n morceaux pourraient y gagner leurs paroles", onOpen)
+    else Column(Modifier.padding(start = 20.dp, end = 12.dp, top = 6.dp, bottom = 10.dp)) { ListeningRow(l, actions) }
+    if (ui.model != null) Toggle(Icons.Rounded.Autorenew, "Écouter sans demander", "Quand la recherche par le titre ne trouve rien", ui.autoListen, actions::setAutoListen)
+}
+
+/** L'écoute en cours, ici et en haut de la bibliothèque. */
+@Composable
+fun ListeningRow(l: com.lyricpilote.app.listen.Listening, actions: Actions, modifier: Modifier = Modifier) = Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.weight(1f)) {
+        Text(if (l.step == Step.DOWNLOAD) "Téléchargement du modèle : ${(l.progress * 100).toInt()} %" else "Écoute ${l.done + 1} sur ${l.total} : ${l.track?.title.orEmpty()}", style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        LinearProgressIndicator({ l.progress.coerceIn(0f, 1f) }, Modifier.fillMaxWidth().padding(top = 4.dp))
+    }
+    TextButton(actions::stopListening) { Text("Arrêter") }
 }
 
 @Composable

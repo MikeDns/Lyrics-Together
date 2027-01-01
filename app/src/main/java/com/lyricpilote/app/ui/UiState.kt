@@ -11,6 +11,8 @@ import com.lyricpilote.app.data.Lists
 import com.lyricpilote.app.data.LyricsDoc
 import com.lyricpilote.app.data.Playlist
 import com.lyricpilote.app.data.Track
+import com.lyricpilote.app.listen.Listening
+import com.lyricpilote.app.listen.Model
 
 enum class LyricStatus { UNKNOWN, SYNCED, TO_CHECK, PLAIN, INSTRUMENTAL, MISSING }
 enum class Tab(val label: String) { PLAYLISTS("Playlists"), TRACKS("Morceaux"), ALBUMS("Albums"), ARTISTS("Artistes"), FOLDERS("Dossiers") }
@@ -70,6 +72,8 @@ data class UiState(
     val lyrics: LyricsState = LyricsState.Loading, val expanded: Boolean = false,
     val choices: Choices? = null, val timing: Timing? = null,
     val batch: Batch? = null, val folder: String? = null, val autoSearch: Boolean = true, val lockLine: Boolean = true, val autoUpdate: Boolean = true, val update: Update? = null, val offer: Boolean = false, val crashed: Boolean = false, val textSize: Int = 1, val look: Look = Look(), val message: String? = null,
+    /** [canListen] : faux sur un téléphone 32 bits. [heard] : morceaux déjà écoutés, à ne pas reprendre tout seul. */
+    val canListen: Boolean = false, val model: Model? = null, val suited: Model = Model.PRECISE, val listening: Listening? = null, val heard: Set<String> = emptySet(), val autoListen: Boolean = true,
     private val memo: Memo = Memo(),
 ) {
     fun status(t: Track) = statuses[t.key] ?: LyricStatus.UNKNOWN
@@ -135,6 +139,8 @@ data class UiState(
         if (q.isEmpty()) emptyList() else tracks.filter { it.title.contains(q, true) || it.artist.contains(q, true) || album(it).contains(q, true) }
     }
     val synced: Int by lazy { tracks.count { status(it) == LyricStatus.SYNCED || status(it) == LyricStatus.TO_CHECK } }
+    /** Ce que l'écoute peut améliorer : rien trouvé, texte sans calage, ou calage estimé. */
+    val toHear: List<Track> by lazy { tracks.filter { it.key !in heard && it.durationMs in 20_000..3_600_000 && status(it).let { s -> s == LyricStatus.MISSING || s == LyricStatus.PLAIN || s == LyricStatus.TO_CHECK } } }
     val searchable: Int by lazy { tracks.count { status(it) == LyricStatus.UNKNOWN || status(it) == LyricStatus.MISSING } }
 }
 
@@ -151,5 +157,7 @@ interface Actions {
     fun searchChoices(text: String); fun closeChoices(); fun pick(candidate: Candidate); fun paste(text: String)
     fun saveForOtherPlayers()
     fun startTiming(); fun markLine(); fun undoLine(); fun finishTiming(); fun cancelTiming()
+    /** Null : tous ceux que l'écoute peut améliorer. Le modèle se télécharge s'il manque. */
+    fun listen(track: Track?, model: Model); fun stopListening(); fun deleteModel(); fun setAutoListen(on: Boolean)
     fun searchMissing(); fun stopBatch(); fun setAutoSearch(on: Boolean); fun setLockLine(on: Boolean); fun setAutoUpdate(on: Boolean); fun checkUpdate(); fun installUpdate(); fun laterUpdate(); fun offerShown(); fun stopSharing(); fun report(text: String); fun setTextSize(size: Int); fun setLook(look: Look); fun messageShown()
 }

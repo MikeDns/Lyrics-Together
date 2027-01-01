@@ -12,6 +12,7 @@ import com.lyricpilote.app.core.Candidate
 import com.lyricpilote.app.core.Lrc
 import com.lyricpilote.app.data.*
 import com.lyricpilote.app.ui.*
+import com.lyricpilote.app.listen.*
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -49,6 +50,7 @@ class FakeActions : Actions {
     override fun pick(candidate: Candidate) = log("pick ${candidate.id}"); override fun paste(text: String) = log("paste $text")
     override fun saveForOtherPlayers() = log("export"); override fun startTiming() = log("timing"); override fun markLine() = log("mark")
     override fun undoLine() = log("undo"); override fun finishTiming() = log("finish"); override fun cancelTiming() = log("cancel")
+    override fun listen(track: Track?, model: Model) = log("ecoute ${track?.title} $model"); override fun stopListening() = log("n'ecoute plus"); override fun deleteModel() = log("sans modele"); override fun setAutoListen(on: Boolean) = log("ecoute auto $on")
     override fun searchMissing() = log("missing"); override fun stopBatch() = log("stop"); override fun setAutoSearch(on: Boolean) = log("auto $on"); override fun messageShown() = log("shown")
     override fun setSpeed(speed: Float) = log("speed $speed"); override fun sleepIn(minutes: Int?) = log("sleep $minutes"); override fun sleepAtEnd() = log("sleep fin")
     override fun playNext(track: Track) = log("ensuite ${track.title}"); override fun enqueue(track: Track) = log("file ${track.title}"); override fun jumpTo(index: Int) = log("jump $index")
@@ -234,6 +236,27 @@ class Screens3Test : ScreenBase() {
         rule.onNodeWithContentDescription("Pochette").performTouchInput { swipeRight() }; rule.waitForIdle(); assertEquals("previous", actions.calls.last())
         rule.onNodeWithContentDescription("Pochette").performTouchInput { swipeDown(startY = top, endY = top + 60f, durationMillis = 600) }; rule.waitForIdle(); assertEquals(2, actions.calls.size)
         rule.onNodeWithContentDescription("Pochette").performTouchInput { swipeDown() }; rule.waitForIdle(); assertEquals("expand false", actions.calls.last())
+    }
+}
+
+class ListenTest : ScreenBase() {
+    private val missing = LyricsState.Ready(LyricsDoc(LyricsKind.NOT_FOUND, LyricsSource.ONLINE))
+    @Test fun `un morceau introuvable propose l'ecoute`() {
+        show(phone, state().copy(expanded = true, canListen = true, lyrics = missing)); lyrics(); shot("43-introuvable-ecoute")
+        rule.onNodeWithText("Écouter le morceau").performClick(); rule.waitForIdle(); shot("44-ecoute")
+        rule.onNodeWithText("Léger, 160 Mo").performClick(); rule.onNodeWithText("Télécharger et écouter").performClick()
+        assertEquals(listOf("ecoute ALIVE LIGHT"), actions.calls)
+    }
+    @Test fun `l'ecoute se suit partout`() {
+        val t = tracks()[0]
+        show(phone, state().copy(canListen = true, model = Model.PRECISE, listening = Listening(Step.LISTEN, .4f, 2, 9, t))); shot("45-ecoute-en-cours")
+        ui.value = ui.value.copy(page = Page.Settings); rule.waitForIdle(); rule.onNodeWithText("Écouter sans demander").performScrollTo(); rule.waitForIdle(); shot("46-reglages-ecoute")
+        rule.onNodeWithText("Arrêter").performClick(); assertEquals("n'ecoute plus", actions.calls.last())
+        ui.value = ui.value.copy(listening = null); rule.waitForIdle(); rule.onNodeWithText("3 morceaux pourraient y gagner leurs paroles").performClick(); rule.waitForIdle(); shot("47-tout-ecouter")
+        rule.onNodeWithText("Écouter 3 morceaux").performClick(); assertEquals("ecoute null PRECISE", actions.calls.last())
+    }
+    @Test fun `un telephone 32 bits ne propose rien`() {
+        show(phone, state().copy(expanded = true, lyrics = missing)); lyrics(); rule.onNodeWithText("Écouter le morceau").assertDoesNotExist()
     }
 }
 

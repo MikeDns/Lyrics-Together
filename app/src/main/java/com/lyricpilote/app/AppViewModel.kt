@@ -17,6 +17,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.lyricpilote.app.core.*
 import com.lyricpilote.app.data.*
+import com.lyricpilote.app.listen.*
 import com.lyricpilote.app.playback.PlaybackService
 import com.lyricpilote.app.ui.*
 import kotlinx.coroutines.*
@@ -108,7 +109,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app), Actions {
         }
     }
 
+    // Écoute des morceaux
+
+    private val models = Models(app)
+    /** Déjà confiés à l'écoute automatique : un fichier illisible ne revient pas à chaque ouverture. */
+    private val tried = HashSet<String>()
+    private var stopped = false
+
     init {
+        _ui.update { it.copy(canListen = Engine.available, model = models.installed(), suited = ListenService.suited(app), autoListen = prefs.getBoolean("ecoute", true)) }
+        viewModelScope.launch { ListenService.state.collect { l -> _ui.update { it.copy(listening = l, model = if (l == null || it.model == null && l.step == Step.LISTEN) models.installed() else it.model) } } }
+        viewModelScope.launch { ListenService.messages.collect(::say) }
+        viewModelScope.launch { ListenService.results.collect { (t, doc) -> show(t, doc); shareAll() } }
         if (reports.lastCrash() != null) _ui.update { it.copy(crashed = true) }
         viewModelScope.launch { Updates.results.collect(::say) }
         prefs.registerOnSharedPreferenceChangeListener(onPrefs)
@@ -144,6 +156,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app), Actions {
                 delay(80)
             }
         }
+    }
+
+    override fun listen(track: Track?, model: Model) {
+        stopped = false
+        val todo = if (track != null) listOf(track) else _ui.value.toHear
+        if (todo.isEmpty()) { say("Tous les morceaux ont déjà été écoutés."); return }
+        if (!ListenService.start(getApplication(), todo, _ui.value.model ?: model)) say("Rouvrez l'appli pour lancer l'écoute.")
+    }
+    override fun stopListening() { stopped = true; ListenService.stop(getApplication()) }
+    override fun deleteModel() { stopListening(); models.delete(); _ui.update { it.copy(model = null) } }
+    override fun setAutoListen(on: Boolean) { prefs.edit { putBoolean("ecoute", on) }; _ui.update { it.copy(autoListen = on) } }
+
+    /** Après une recherche, sans rien demander : le modèle est là, donc la fonction a été choisie. */
+    private fun listenToRest() {
+        val s = _ui.value
+        val todo = s.toHear.filter { it.key !in tried }
+        if (!s.canListen || !s.autoListen || stopped || s.model == null || s.listening != null || todo.isEmpty()) return
+        if (ListenService.start(getApplication(), todo, s.model)) tried += todo.map { it.key }
     }
 
     override fun onCleared() { controller?.release() }
@@ -221,8 +251,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app), Actions {
 
     private suspend fun readStatuses(tracks: List<Track>) {
         if (lyrics.folder.tree != null) lyrics.folder.refresh()
-        val statuses = tracks.associate { it.key to status(lyrics.local(it)) }
-        _ui.update { it.copy(statuses = statuses) }
+        val docs = tracks.associate { it.key to lyrics.local(it) }
+        _ui.update { it.copy(statuses = docs.mapValues { (_, d) -> status(d) }, heard = docs.filterValues { d -> d?.source == LyricsSource.HEARD }.keys) }
         shareAll()
     }
 
@@ -402,7 +432,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), Actions {
     }
 
     private fun show(track: Track, doc: LyricsDoc) {
-        _ui.update { it.copy(statuses = it.statuses + (track.key to status(doc))) }
+        _ui.update { it.copy(statuses = it.statuses + (track.key to status(doc)), heard = if (doc.source == LyricsSource.HEARD) it.heard + track.key else it.heard - track.key) }
         showIfCurrent(track, LyricsState.Ready(doc))
         PlaybackService.lyricsChanged()
     }
@@ -523,7 +553,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), Actions {
         if (batchJob?.isActive == true) return
         batchJob = viewModelScope.launch {
             val todo = _ui.value.tracks.filter { _ui.value.statuses[it.key].let { s -> s == null || s == LyricStatus.UNKNOWN || !auto && s == LyricStatus.MISSING } }
-            if (todo.isEmpty()) return@launch
+            if (todo.isEmpty()) { listenToRest(); return@launch }
             var found = 0
             var failures = 0
             for ((i, t) in todo.withIndex()) {
@@ -544,6 +574,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), Actions {
             }
             _ui.update { it.copy(batch = null) }
             shareAll()
+            listenToRest()
             if (!auto) say(if (found == 0) "Aucune nouvelle parole trouvée." else if (found == 1) "1 morceau complété." else "$found morceaux complétés.")
         }
     }

@@ -35,6 +35,7 @@ import com.lyricpilote.app.BuildConfig
 import com.lyricpilote.app.core.Candidate
 import com.lyricpilote.app.data.LyricsKind
 import com.lyricpilote.app.data.Track
+import com.lyricpilote.app.listen.Model
 import kotlin.math.abs
 
 @Composable
@@ -95,7 +96,8 @@ fun SheetContent(sheet: Sheet, ui: UiState, actions: Actions, host: Host, go: (S
                 Choice("Renommer", onClick = done { ask(Ask.Rename(p.id, p.name)) })
                 Choice("Supprimer la playlist", onClick = done { ask(Ask.Delete(p.id, p.name)) })
             }
-            Sheet.Lyrics -> LyricsMenu(ui, actions, ::done, { ask(Ask.Paste) }, adjust)
+            Sheet.Lyrics -> LyricsMenu(ui, actions, ::done, { ask(Ask.Paste) }, adjust) { go(Sheet.Listen(ui.current)) }
+            is Sheet.Listen -> ListenSheet(sheet.track, ui, actions, ::done)
             Sheet.SortBy -> { SheetTitle("Trier par"); Sort.entries.forEach { s -> Pick(s.label, ui.sort == s, done { actions.setSort(s) }) }
                 Spacer(Modifier.height(12.dp)); SheetTitle("Afficher"); Filter.entries.forEach { f -> Pick(f.label, ui.filter == f, done { actions.setFilter(f) }) } }
             Sheet.SleepTimer -> {
@@ -126,7 +128,7 @@ private fun Tile(icon: ImageVector, label: String, on: Boolean, modifier: Modifi
     }
 
 @Composable
-private fun LyricsMenu(ui: UiState, actions: Actions, done: (() -> Unit) -> () -> Unit, onPaste: () -> Unit, onAdjust: () -> Unit) {
+private fun LyricsMenu(ui: UiState, actions: Actions, done: (() -> Unit) -> () -> Unit, onPaste: () -> Unit, onAdjust: () -> Unit, onListen: () -> Unit) {
     val doc = (ui.lyrics as? LyricsState.Ready)?.doc
     SheetTitle("Paroles et calage")
     if (doc != null && doc.plain.isNotEmpty()) {
@@ -135,6 +137,8 @@ private fun LyricsMenu(ui: UiState, actions: Actions, done: (() -> Unit) -> () -
         Choice("Caler ligne par ligne", "Le morceau reprend au début", done(actions::startTiming))
     }
     Part(if (doc != null && doc.plain.isNotEmpty()) "Ce ne sont pas les bonnes" else "Trouver les paroles")
+    if (doc != null && doc.about.isNotEmpty()) Text("Reconnu à l'écoute : ${doc.about.replace("\n", " ; ")}", Modifier.padding(horizontal = 24.dp, vertical = 6.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (ui.canListen) Choice("Retrouver en écoutant", "Le téléphone écoute le morceau et cale les paroles sur la voix", onListen)
     Choice("Choisir d'autres paroles", onClick = done { actions.searchChoices("${ui.current?.artist} ${ui.current?.title}".trim()) })
     Choice("Coller un texte", onClick = done(onPaste))
     Part("Affichage")
@@ -143,6 +147,28 @@ private fun LyricsMenu(ui: UiState, actions: Actions, done: (() -> Unit) -> () -
         Part("Fichier")
         Choice("Enregistrer en fichier .lrc", "À côté du morceau, lisible par d'autres lecteurs", done(actions::saveForOtherPlayers))
     }
+}
+
+/** Ce que fait l'écoute, ce qu'elle coûte, puis un seul bouton. */
+@Composable
+private fun ListenSheet(track: Track?, ui: UiState, actions: Actions, done: (() -> Unit) -> () -> Unit) {
+    var choice by rememberSaveable { mutableStateOf(ui.suited) }
+    SheetTitle(if (track == null) "Retrouver les paroles en écoutant" else "Écouter « ${track.title} »")
+    Column(Modifier.padding(horizontal = 24.dp)) {
+        Text("Le téléphone écoute le chant, cherche la chanson d'après son refrain, puis cale les paroles sur la voix. Si elle reste inconnue, il écrit ce qu'il a entendu : des mots peuvent alors être faux.", style = MaterialTheme.typography.bodyLarge)
+        Text("Le son ne quitte pas le téléphone. Quelques mots du refrain sont envoyés à lrclib.net.", Modifier.padding(top = 10.dp, bottom = 8.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (ui.model == null) Column(Modifier.selectableGroup()) {
+        Part("À télécharger une seule fois")
+        Model.entries.forEach { m -> Pick("${m.label}, ${m.size / 1_000_000} Mo" + if (m == ui.suited) ", conseillé ici" else "", choice == m) { choice = m } }
+    }
+    val n = ui.toHear.size
+    val what = if (track != null) "Écouter ce morceau" else if (n == 1) "Écouter 1 morceau" else "Écouter $n morceaux"
+    Button(done { actions.listen(track, ui.model ?: choice) }, Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp).heightIn(min = 52.dp), enabled = track != null || n > 0) {
+        Text(if (ui.model == null) "Télécharger et écouter" else what)
+    }
+    if (track == null) Text("Comptez une à quelques minutes par morceau. Cela continue écran éteint et s'arrête si la batterie faiblit.", Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (track == null && ui.model != null) Choice("Supprimer le modèle", "Libère ${ui.model.size / 1_000_000} Mo ; les paroles trouvées restent", done(actions::deleteModel))
 }
 
 @Composable

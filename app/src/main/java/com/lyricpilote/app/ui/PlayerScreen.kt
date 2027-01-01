@@ -52,6 +52,7 @@ import androidx.media3.common.Player
 import com.lyricpilote.app.core.Lrc
 import com.lyricpilote.app.data.LyricsDoc
 import com.lyricpilote.app.data.LyricsKind
+import com.lyricpilote.app.data.LyricsSource
 import kotlinx.coroutines.delay
 
 private val Soft = Color.White.copy(alpha = .75f)
@@ -90,7 +91,7 @@ fun PlayerScreen(ui: UiState, position: State<Long>, actions: Actions, onSheet: 
                 }, label = "volet") { shown ->
                     when (shown) {
                         Pane.ART -> ArtPane(ui, art, position, actions, Modifier.fillMaxSize()) { chosen = Pane.LYRICS }
-                        Pane.LYRICS -> LyricsArea(ui, position, actions, Modifier.fillMaxSize(), adjusting, onAdjust)
+                        Pane.LYRICS -> LyricsArea(ui, position, actions, Modifier.fillMaxSize(), adjusting, onAdjust) { onSheet(Sheet.Listen(track)) }
                         Pane.QUEUE -> QueuePane(ui, actions, Modifier.fillMaxSize())
                     }
                 }
@@ -261,7 +262,7 @@ private fun QueuePane(ui: UiState, actions: Actions, modifier: Modifier) {
 }
 
 @Composable
-private fun LyricsArea(ui: UiState, position: State<Long>, actions: Actions, modifier: Modifier, adjusting: Boolean, onAdjust: (Boolean) -> Unit) {
+private fun LyricsArea(ui: UiState, position: State<Long>, actions: Actions, modifier: Modifier, adjusting: Boolean, onAdjust: (Boolean) -> Unit, onListen: () -> Unit) {
     val size = listOf(21.sp, 27.sp, 34.sp)[ui.textSize.coerceIn(0, 2)]
     val timing = ui.timing
     if (timing != null) { TimingArea(timing, actions, size, modifier); return }
@@ -273,7 +274,9 @@ private fun LyricsArea(ui: UiState, position: State<Long>, actions: Actions, mod
             LyricsKind.SYNCED -> Synced(s.doc, position, actions, size, modifier, adjusting, onAdjust)
             LyricsKind.PLAIN -> PlainText(s.doc, actions, size, modifier)
             LyricsKind.INSTRUMENTAL -> Notice("Morceau instrumental", "Il n'y a pas de paroles à suivre.", modifier)
-            LyricsKind.NOT_FOUND -> Notice("Paroles introuvables", "Essayez avec un autre titre, ou collez le texte depuis les options des paroles.", modifier) {
+            LyricsKind.NOT_FOUND -> if (ui.listening?.track?.key == ui.current?.key && ui.listening != null) Notice("Le téléphone écoute ce morceau", "${(ui.listening.progress * 100).toInt()} % entendus. Les paroles s'afficheront ici.", modifier)
+            else Notice("Paroles introuvables", if (s.doc.source == LyricsSource.HEARD) "L'écoute n'a pas distingué de voix. Essayez avec un autre titre, ou collez le texte." else "Le nom du fichier ne suffit pas toujours. Essayez un autre titre, ou collez le texte depuis les options des paroles.", modifier) {
+                if (ui.canListen && s.doc.source != LyricsSource.HEARD) Button(onListen, Modifier.padding(bottom = 4.dp), colors = ButtonDefaults.buttonColors(LocalAccent.current, Color(0xFF17181A))) { Text("Écouter le morceau") }
                 Plain("Chercher autrement") { actions.searchChoices("${ui.current?.artist} ${ui.current?.title}".trim()) }
             }
         }
@@ -322,7 +325,7 @@ private fun Synced(doc: LyricsDoc, position: State<Long>, actions: Actions, text
         }
     }
     if (adjusting) ShiftBar(doc, actions) { if (doc.toCheck) actions.confirmTiming(); onAdjust(false) }
-    else if (doc.toCheck) TextButton({ onAdjust(true) }, Modifier.align(Alignment.CenterHorizontally)) { Text("Paroles décalées ? Régler", color = Soft) }
+    else if (doc.toCheck) TextButton({ onAdjust(true) }, Modifier.align(Alignment.CenterHorizontally)) { Text(if (doc.source == LyricsSource.HEARD && doc.about.isEmpty()) "Transcrit à l'écoute, des mots peuvent être faux" else "Paroles décalées ? Régler", color = Soft) }
 }
 
 private fun Modifier.fadingEdges() = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
