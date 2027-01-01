@@ -56,6 +56,7 @@ fun SheetContent(sheet: Sheet, ui: UiState, actions: Actions, host: Host, go: (S
                 Choice(if (ui.isFavorite(t)) "Retirer des favoris" else "Ajouter aux favoris", onClick = done { actions.toggleFavorite(t) })
                 ui.credits(t).forEach { c -> Choice("Voir ${c.name}", onClick = done { actions.open(Page.Artist(c.key)) }) }
                 if (ui.album(t).isNotEmpty()) Choice("Voir l'album", ui.album(t), done { actions.open(ui.albumPage(t)) })
+                if (ui.canListen && t in ui.toHear) Choice("Retrouver les paroles en écoutant") { go(Sheet.Listen(t)) }
                 Choice("Partager", onClick = done { host.share(t) })
                 Choice("Détails") { go(Sheet.Info(t)) }
             }
