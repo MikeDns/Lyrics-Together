@@ -32,6 +32,8 @@ val engine = tasks.register("moteur") {
             val sum = MessageDigest.getInstance("SHA-256").digest(f.readBytes()).joinToString("") { "%02x".format(it) }
             if (sum != sha) { f.delete(); throw GradleException("$name : empreinte inattendue") }
         }
+        // Une construction pour émulateur laisserait sinon ses bibliothèques dans la version suivante.
+        File(dir, "jniLibs").deleteRecursively()
         ZipFile(File(dir, "moteur.aar")).use { z ->
             for (abi in abis) for (lib in listOf("libonnxruntime.so", "libsherpa-onnx-c-api.so")) {
                 val out = File(dir, "jniLibs/$abi/$lib").apply { parentFile.mkdirs() }
