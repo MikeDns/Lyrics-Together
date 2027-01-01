@@ -12,6 +12,7 @@ import com.lyricpilote.app.data.LyricsDoc
 import com.lyricpilote.app.data.Playlist
 import com.lyricpilote.app.data.Track
 import com.lyricpilote.app.listen.Listening
+import com.lyricpilote.app.listen.Outcome
 import com.lyricpilote.app.listen.Model
 
 enum class LyricStatus { UNKNOWN, SYNCED, TO_CHECK, PLAIN, INSTRUMENTAL, MISSING }
@@ -47,7 +48,7 @@ data class Group(val page: Page, val title: String, val tracks: List<Track>, val
 private val memoryCard = Regex("^/storage/[0-9A-F]{4}-[0-9A-F]{4}")
 data class QueueItem(val index: Int, val track: Track, val key: String)
 /** [progress] : null tant que rien ne se télécharge. */
-data class Update(val version: String, val progress: Float? = null, val news: List<String> = emptyList(), val size: Long = 0)
+data class Update(val version: String, val progress: Float? = null, val news: List<String> = emptyList(), val size: Long = 0, val trial: Boolean = false)
 data class Batch(val done: Int, val total: Int)
 data class Choices(val query: String, val loading: Boolean = false, val failed: Boolean = false, val results: List<Candidate> = emptyList())
 data class Timing(val lines: List<String>, val times: List<Long> = emptyList()) { val done get() = times.size == lines.size }
@@ -71,9 +72,9 @@ data class UiState(
     val queue: List<QueueItem> = emptyList(), val queueIndex: Int = -1, val speed: Float = 1f, val sleep: Sleep? = null,
     val lyrics: LyricsState = LyricsState.Loading, val expanded: Boolean = false,
     val choices: Choices? = null, val timing: Timing? = null,
-    val batch: Batch? = null, val folder: String? = null, val autoSearch: Boolean = true, val lockLine: Boolean = true, val autoUpdate: Boolean = true, val update: Update? = null, val offer: Boolean = false, val crashed: Boolean = false, val textSize: Int = 1, val look: Look = Look(), val message: String? = null,
+    val batch: Batch? = null, val folder: String? = null, val autoSearch: Boolean = true, val lockLine: Boolean = true, val autoUpdate: Boolean = true, val trials: Boolean = false, val update: Update? = null, val offer: Boolean = false, val crashed: Boolean = false, val textSize: Int = 1, val look: Look = Look(), val message: String? = null,
     /** [canListen] : faux sur un téléphone 32 bits. [heard] : morceaux déjà écoutés, à ne pas reprendre tout seul. */
-    val canListen: Boolean = false, val model: Model? = null, val suited: Model = Model.PRECISE, val listening: Listening? = null, val heard: Set<String> = emptySet(), val autoListen: Boolean = true,
+    val canListen: Boolean = false, val model: Model? = null, val suited: Model = Model.PRECISE, val listening: Listening? = null, val outcome: Outcome? = null, val received: Map<Model, Long> = emptyMap(), val heard: Set<String> = emptySet(), val autoListen: Boolean = true,
     private val memo: Memo = Memo(),
 ) {
     fun status(t: Track) = statuses[t.key] ?: LyricStatus.UNKNOWN
@@ -160,5 +161,5 @@ interface Actions {
     fun startTiming(); fun markLine(); fun undoLine(); fun finishTiming(); fun cancelTiming()
     /** Null : tous ceux que l'écoute peut améliorer. Le modèle se télécharge s'il manque. */
     fun listen(track: Track?, model: Model); fun stopListening(); fun deleteModel(); fun setAutoListen(on: Boolean)
-    fun searchMissing(); fun stopBatch(); fun setAutoSearch(on: Boolean); fun setLockLine(on: Boolean); fun setAutoUpdate(on: Boolean); fun checkUpdate(); fun installUpdate(); fun laterUpdate(); fun offerShown(); fun stopSharing(); fun report(text: String); fun setTextSize(size: Int); fun setLook(look: Look); fun messageShown()
+    fun searchMissing(); fun stopBatch(); fun setAutoSearch(on: Boolean); fun setLockLine(on: Boolean); fun setAutoUpdate(on: Boolean); fun setTrials(on: Boolean); fun checkUpdate(); fun installUpdate(); fun laterUpdate(); fun offerShown(); fun stopSharing(); fun report(text: String); fun setTextSize(size: Int); fun setLook(look: Look); fun messageShown()
 }

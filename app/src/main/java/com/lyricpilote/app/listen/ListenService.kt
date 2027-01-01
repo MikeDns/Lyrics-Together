@@ -13,6 +13,7 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -25,10 +26,6 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.IOException
-
-enum class Step { DOWNLOAD, LISTEN }
-/** [progress] : du modèle pendant le téléchargement, du morceau pendant l'écoute. */
-data class Listening(val step: Step, val progress: Float, val done: Int, val total: Int, val track: Track? = null)
 
 /** Écoute les morceaux un par un, même écran éteint. Le son ne quitte pas le téléphone. */
 class ListenService : Service() {
@@ -43,7 +40,7 @@ class ListenService : Service() {
         val type = when { Build.VERSION.SDK_INT >= 35 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING; Build.VERSION.SDK_INT >= 29 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC; else -> 0 }
         try { ServiceCompat.startForeground(this, ID, notification(state.value), type) }
         catch (_: IllegalStateException) { finish(); return START_NOT_STICKY } // Android refuse si l'appli vient de passer à l'arrière-plan.
-        if (intent?.action == STOP) finish()
+        if (intent?.action == STOP) { outcome.value = STOPPED; finish() }
         else if (job?.isActive != true) job = scope.launch {
             work()
             // Une tâche annulée a déjà fait son ménage : le refaire viderait la file d'une écoute relancée entre-temps.
@@ -53,7 +50,7 @@ class ListenService : Service() {
     }
 
     /** Android limite ces travaux à quelques heures par jour. */
-    override fun onTimeout(startId: Int, fgsType: Int) { messages.tryEmit("Android a mis l'écoute en pause. Relancez-la plus tard."); finish() }
+    override fun onTimeout(startId: Int, fgsType: Int) { end(Outcome("Écoute en pause", "Android limite ce travail à quelques heures par jour. Relancez plus tard.", true)); finish() }
 
     override fun onDestroy() { scope.cancel(); lock?.takeIf { it.isHeld }?.release(); state.value = null }
 
@@ -67,20 +64,25 @@ class ListenService : Service() {
         lock = (getSystemService(POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "LyricsTogether:ecoute").apply { acquire(6 * 3_600_000L) }
         val models = Models(this)
         val model = models.installed() ?: wanted.also { m ->
-            try { models.download(m) { p -> tell(Listening(Step.DOWNLOAD, p, 0, synchronized(queue) { queue.size })) } }
-            catch (_: Models.NoRoom) { messages.tryEmit("Il faut environ ${m.size / 1_000_000} Mo libres pour écouter les morceaux."); return }
-            catch (_: IOException) { messages.tryEmit("Le téléchargement s'est interrompu. Relancez : il reprendra où il en était."); return }
+            fun got(p: Float, left: Long?) = tell(Listening(Step.DOWNLOAD, p, 0, synchronized(queue) { queue.size }, synchronized(queue) { queue.firstOrNull() }, m.size, left))
+            got(0f, null)
+            val pace = Pace()
+            try { models.download(m) { p -> got(p, pace.left(p)) } }
+            catch (_: Models.NoRoom) { end(Outcome("Pas assez de place", "Il faut environ ${m.size / 1_000_000} Mo libres pour télécharger le modèle.", true)); return }
+            catch (_: IOException) { end(Outcome("Téléchargement interrompu", "Vérifiez la connexion, puis relancez : il reprendra où il en était.", true)); return }
         }
         val lyrics = LyricsRepository(LyricsStore(this), LyricsFolder(this), LrcLib())
         var done = 0
         var found = 0
         var failed = 0
+        var only: Outcome? = null
         try {
             Engine(models.dir(model)).use { engine ->
                 while (true) {
                     val t = synchronized(queue) { queue.firstOrNull() } ?: break
-                    if (weak()) { messages.tryEmit("Écoute arrêtée : la batterie est faible."); return }
-                    fun step(p: Float) = tell(Listening(Step.LISTEN, p, done, done + synchronized(queue) { queue.size }, t))
+                    if (weak()) { end(Outcome("Écoute arrêtée", "La batterie est faible. Branchez le téléphone, puis relancez.", true)); return }
+                    val pace = Pace()
+                    fun step(p: Float, step: Step = Step.LISTEN) = tell(Listening(step, p, done, done + synchronized(queue) { queue.size }, t, leftMs = pace.left(p)))
                     step(0f)
                     try {
                         val before = lyrics.local(t)
@@ -93,24 +95,21 @@ class ListenService : Service() {
                             step((at + count * 1000L / rate).toFloat() / t.durationMs.coerceAtLeast(1))
                         }
                         context.ensureActive()
+                        step(1f, Step.SEARCH)
                         val doc = lyrics.fromHearing(t, heard, before)
                         // Un réglage fait à la main pendant l'écoute l'emporte.
                         if (lyrics.local(t) == before) {
                             lyrics.save(t, doc); results.emit(t to doc); PlaybackService.lyricsChanged()
                             if (doc.kind == LyricsKind.SYNCED) found++
+                            only = Outcome.of(t, doc)
                         }
                     } catch (_: IOException) { failed++ } catch (_: SecurityException) { failed++ }
                     done++
                     synchronized(queue) { if (queue.firstOrNull() == t) queue.removeFirst() }
                 }
             }
-        } catch (_: IOException) { models.delete(); messages.tryEmit("Le modèle est abîmé. Relancez pour le télécharger à nouveau."); return }
-        if (done > 0) messages.tryEmit(when {
-            failed == done -> "Ces fichiers n'ont pas pu être écoutés."
-            found == 0 -> "Écoute terminée : pas de paroles reconnues."
-            found == 1 -> "Écoute terminée : 1 morceau a maintenant ses paroles."
-            else -> "Écoute terminée : $found morceaux ont maintenant leurs paroles."
-        })
+        } catch (_: IOException) { models.delete(); end(Outcome("Modèle abîmé", "Relancez pour le télécharger à nouveau.", true)); return }
+        if (done > 0) end(only.takeIf { done == 1 } ?: Outcome.of(done, found, failed))
     }
 
     private fun weak(): Boolean {
@@ -119,12 +118,38 @@ class ListenService : Service() {
     }
 
     private fun tell(l: Listening) {
+        val old = state.value
+        // Le téléchargement avance par petits morceaux : inutile de redessiner pour chacun.
+        if (old != null && old.step == l.step && old.track == l.track && l.progress < 1f && l.progress - old.progress in 0f..0.002f && l.progress > 0f && old.progress > 0f) return
         state.value = l
         // Android ignore les notifications trop fréquentes.
         val now = System.currentTimeMillis()
-        if (now - shown < 1000 && l.progress > 0f) return
+        if (now - shown < 1000 && l.progress > 0f && old?.step == l.step) return
         shown = now
         (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).notify(ID, notification(l))
+    }
+
+    /** Dit comment ça s'est fini : dans l'appli si elle est ouverte, sinon par une notification. */
+    private fun end(o: Outcome) {
+        outcome.value = o
+        val me = ActivityManager.RunningAppProcessInfo().also { ActivityManager.getMyMemoryState(it) }
+        if (me.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) return
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel(CHANNEL_END, "Fin de l'écoute", NotificationManager.IMPORTANCE_DEFAULT))
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        nm.notify(END, NotificationCompat.Builder(this, CHANNEL_END).setSmallIcon(R.drawable.ic_notification).setContentIntent(open).setAutoCancel(true)
+            .setContentTitle(o.title).setContentText(o.detail).setStyle(NotificationCompat.BigTextStyle().bigText(o.detail)).build())
+    }
+
+    /** Estime le temps restant d'après la vitesse depuis le départ. Se tait tant que l'estimation ne vaut rien. */
+    private class Pace {
+        private var from = -1f
+        private val at = SystemClock.elapsedRealtime()
+        fun left(p: Float): Long? {
+            if (from < 0f) from = p
+            val spent = SystemClock.elapsedRealtime() - at
+            return if (spent < 4000 || p - from < .02f || p >= 1f) null else (spent * (1 - p) / (p - from)).toLong()
+        }
     }
 
     private fun notification(l: Listening?): Notification {
@@ -133,13 +158,15 @@ class ListenService : Service() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val stop = PendingIntent.getService(this, 1, Intent(this, ListenService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_notification).setContentIntent(open).setOngoing(true).setSilent(true)
-            .setContentTitle(if (l?.step == Step.DOWNLOAD) "Téléchargement du modèle" else "Écoute des morceaux")
-            .setContentText(l?.track?.let { "${it.title}, ${l.done + 1} sur ${l.total}" })
-            .setProgress(100, ((l?.progress ?: 0f) * 100).toInt(), l == null).addAction(0, "Arrêter", stop).build()
+            .setContentTitle(l?.title ?: "Écoute des morceaux").setContentText(l?.detail)
+            .setProgress(100, ((l?.progress ?: 0f) * 100).toInt(), l?.measured != true).addAction(0, "Arrêter", stop).build()
     }
 
     companion object {
         private const val ID = 7
+        private const val END = 8
+        private const val CHANNEL_END = "ecoute-fin"
+        private val STOPPED = Outcome("Écoute arrêtée", "Ce qui est déjà téléchargé ou trouvé est gardé.", true)
         private const val CHANNEL = "ecoute"
         private const val STOP = "arreter"
         private val queue = ArrayDeque<Track>()
@@ -147,7 +174,7 @@ class ListenService : Service() {
 
         val state = MutableStateFlow<Listening?>(null)
         val results = MutableSharedFlow<Pair<Track, LyricsDoc>>()
-        val messages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+        val outcome = MutableStateFlow<Outcome?>(null)
 
         /** Sous 3,3 Go de mémoire, Android fermerait l'appli avec le modèle précis. */
         fun suited(context: Context): Model {
@@ -157,12 +184,13 @@ class ListenService : Service() {
 
         /** Faux si Android refuse de démarrer, parce que l'appli n'est plus à l'écran. */
         fun start(context: Context, tracks: List<Track>, model: Model): Boolean {
-            wanted = model
+            wanted = model; outcome.value = null
+            (context.getSystemService(NOTIFICATION_SERVICE) as NotificationManager).cancel(END)
             synchronized(queue) { val known = queue.map { it.key }.toSet(); queue += tracks.filter { it.key !in known } }
             return try { ContextCompat.startForegroundService(context, Intent(context, ListenService::class.java)); true }
             catch (_: IllegalStateException) { synchronized(queue) { queue.clear() }; false }
         }
 
-        fun stop(context: Context) { synchronized(queue) { queue.clear() }; context.stopService(Intent(context, ListenService::class.java)) }
+        fun stop(context: Context) { if (state.value != null) outcome.value = STOPPED; synchronized(queue) { queue.clear() }; context.stopService(Intent(context, ListenService::class.java)) }
     }
 }

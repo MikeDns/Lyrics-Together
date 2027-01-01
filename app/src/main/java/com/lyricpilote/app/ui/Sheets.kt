@@ -36,6 +36,7 @@ import com.lyricpilote.app.core.Candidate
 import com.lyricpilote.app.data.LyricsKind
 import com.lyricpilote.app.data.Track
 import com.lyricpilote.app.listen.Model
+import com.lyricpilote.app.listen.Step
 import kotlin.math.abs
 
 @Composable
@@ -153,7 +154,10 @@ private fun LyricsMenu(ui: UiState, actions: Actions, done: (() -> Unit) -> () -
 /** Ce que fait l'écoute, ce qu'elle coûte, puis un seul bouton. */
 @Composable
 private fun ListenSheet(track: Track?, ui: UiState, actions: Actions, done: (() -> Unit) -> () -> Unit) {
-    var choice by rememberSaveable { mutableStateOf(ui.suited) }
+    var choice by rememberSaveable { mutableStateOf(ui.received.maxByOrNull { it.value }?.key ?: ui.suited) }
+    // Lancée d'ici ou déjà en cours à l'ouverture : la feuille reste et montre la suite, jusqu'au résultat.
+    var follow by rememberSaveable { mutableStateOf(ui.listening != null) }
+    if (follow) { ListenSteps(track, ui, actions, done) { follow = false }; return }
     SheetTitle(if (track == null) "Retrouver les paroles en écoutant" else "Écouter « ${track.title} »")
     Column(Modifier.padding(horizontal = 24.dp)) {
         Text("Le téléphone écoute le chant, cherche la chanson d'après son refrain, puis cale les paroles sur la voix. Si elle reste inconnue, il écrit ce qu'il a entendu : des mots peuvent alors être faux.", style = MaterialTheme.typography.bodyLarge)
@@ -161,15 +165,55 @@ private fun ListenSheet(track: Track?, ui: UiState, actions: Actions, done: (() 
     }
     if (ui.model == null) Column(Modifier.selectableGroup()) {
         Part("À télécharger une seule fois")
-        Model.entries.forEach { m -> Pick("${m.label}, ${m.size / 1_000_000} Mo" + if (m == ui.suited) ", conseillé ici" else "", choice == m) { choice = m } }
-    }
+        Model.entries.forEach { m -> Pick("${m.label}, ${m.size / 1_000_000} Mo" + (ui.received[m]?.let { ", dont ${it / 1_000_000} déjà reçus" } ?: "") + if (m == ui.suited) ", conseillé ici" else "", choice == m) { choice = m } }
+    } else Text("Modèle ${ui.model.label} installé dans l'appli, ${ui.model.size / 1_000_000} Mo. Il n'y a plus rien à télécharger.", Modifier.padding(horizontal = 24.dp, vertical = 4.dp), style = MaterialTheme.typography.bodyMedium)
     val n = ui.toHear.size
     val what = if (track != null) "Écouter ce morceau" else if (n == 1) "Écouter 1 morceau" else "Écouter $n morceaux"
-    Button(done { actions.listen(track, ui.model ?: choice) }, Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp).heightIn(min = 52.dp), enabled = track != null || n > 0) {
-        Text(if (ui.model == null) "Télécharger et écouter" else what)
+    Button({ actions.listen(track, ui.model ?: choice); follow = true }, Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp).heightIn(min = 52.dp), enabled = track != null || n > 0) {
+        Text(if (ui.model != null) what else if (ui.received[choice] != null) "Reprendre et écouter" else "Télécharger et écouter")
     }
     if (track == null) Text("Comptez une à quelques minutes par morceau. Cela continue écran éteint et s'arrête si la batterie faiblit.", Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     if (track == null && ui.model != null) Choice("Supprimer le modèle", "Libère ${ui.model.size / 1_000_000} Mo ; les paroles trouvées restent", done(actions::deleteModel))
+}
+
+/** Les trois étapes, puis le résultat. */
+@Composable
+private fun ListenSteps(track: Track?, ui: UiState, actions: Actions, done: (() -> Unit) -> () -> Unit, again: () -> Unit) {
+    val l = ui.listening
+    val end = ui.outcome
+    val wide = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp).heightIn(min = 52.dp)
+    // Une étape déjà franchie reste cochée, même si le modèle était là avant.
+    val now = when { l != null -> l.step.ordinal; end != null -> Step.entries.size; else -> if (ui.model == null) 0 else 1 }
+    if (l == null && end != null) {
+        SheetTitle(end.title)
+        Text(end.detail, Modifier.padding(start = 24.dp, end = 24.dp, bottom = 16.dp), style = MaterialTheme.typography.bodyLarge)
+        if (end.retry) Button(again, wide) { Text("Relancer") }
+        else Button(done { if (track != null && track.key == ui.current?.key) actions.expand(true) }, wide) { Text("Terminé") }
+        return
+    }
+    SheetTitle(l?.takeIf { it.step != Step.DOWNLOAD }?.track?.let { "Écoute de ${it.title}" } ?: "Préparation de l'écoute")
+    listOf("Télécharger le modèle", "Écouter le morceau", "Trouver et caler les paroles").forEachIndexed { i, label ->
+        Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 10.dp)) {
+            val ink = if (i <= now) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+            Icon(when { i < now -> Icons.Rounded.CheckCircle; i == now -> Icons.Rounded.RadioButtonChecked; else -> Icons.Rounded.RadioButtonUnchecked },
+                when { i < now -> "Fait"; i == now -> "En cours"; else -> "À venir" }, tint = ink)
+            Column(Modifier.padding(start = 16.dp).weight(1f)) {
+                Text(label, style = MaterialTheme.typography.bodyLarge, color = if (i <= now) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
+                if (i == now) {
+                    Text(l?.detail ?: "Démarrage", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (l != null) ListeningBar(l, Modifier.fillMaxWidth().padding(top = 8.dp)) else LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp))
+                }
+            }
+        }
+    }
+    Text("Tout s'enchaîne sans vous. Vous pouvez fermer cette fenêtre, changer d'appli ou éteindre l'écran : l'avancement reste en haut du lecteur et dans les notifications.",
+        Modifier.padding(horizontal = 24.dp, vertical = 10.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    if (l != null && track != null && l.track?.key != track.key && track in ui.toHear) {
+        var added by rememberSaveable { mutableStateOf(false) }
+        FilledTonalButton({ actions.listen(track, ui.model ?: ui.suited); added = true }, wide, enabled = !added) { Text(if (added) "Ajouté à la suite" else "Écouter aussi ${track.title}", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+    }
+    Button(done {}, wide) { Text("Continuer en arrière-plan") }
+    TextButton(done(actions::stopListening), wide) { Text("Arrêter") }
 }
 
 @Composable

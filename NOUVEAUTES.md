@@ -1,5 +1,5 @@
 - L'appli peut écouter un morceau pour en retrouver les paroles, même si le nom du fichier est faux
 - Un fichier qui enchaîne plusieurs chants reçoit les paroles de chacun
-- Les paroles se calent sur la voix, y compris un texte collé ou une autre version
-- Si la chanson est inconnue, le téléphone écrit ce qu'il entend
-- Tout se passe sur le téléphone, même écran éteint ; un modèle de 160 ou 375 Mo est à télécharger une fois
+- Le téléchargement et l'écoute se suivent étape par étape, avec le temps restant et le résultat
+- Un téléchargement coupé reprend où il en était
+- Vous choisissez entre versions stables et versions d'essai dans les réglages

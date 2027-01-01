@@ -58,7 +58,7 @@ class FakeActions : Actions {
     override fun toggleFavorite(track: Track) = log("coeur ${track.title}"); override fun createPlaylist(name: String, first: Track?) = log("creer $name ${first?.title}")
     override fun renamePlaylist(id: Long, name: String) = log("renommer $id $name"); override fun deletePlaylist(id: Long) = log("supprimer $id")
     override fun addToPlaylist(id: Long, track: Track) = log("ajouter $id ${track.title}"); override fun removeFromPlaylist(id: Long, track: Track) = log("retirer $id ${track.title}")
-    override fun setAutoUpdate(on: Boolean) = log("maj $on"); override fun checkUpdate() = log("verifier"); override fun installUpdate() = log("installer"); override fun laterUpdate() = log("plus tard"); override fun offerShown() { log("propose") }; override fun stopSharing() = log("ne partage plus"); override fun report(text: String) = log("signale $text"); override fun setLockLine(on: Boolean) = log("verrou $on"); override fun setLook(look: Look) = log("look ${look.mode} ${look.palette} ${look.black}"); override fun setTextSize(size: Int) = log("taille $size")
+    override fun setAutoUpdate(on: Boolean) = log("maj $on"); override fun setTrials(on: Boolean) = log("essais $on"); override fun checkUpdate() = log("verifier"); override fun installUpdate() = log("installer"); override fun laterUpdate() = log("plus tard"); override fun offerShown() { log("propose") }; override fun stopSharing() = log("ne partage plus"); override fun report(text: String) = log("signale $text"); override fun setLockLine(on: Boolean) = log("verrou $on"); override fun setLook(look: Look) = log("look ${look.mode} ${look.palette} ${look.black}"); override fun setTextSize(size: Int) = log("taille $size")
 }
 
 private val demo = """
@@ -246,6 +246,28 @@ class ListenTest : ScreenBase() {
         rule.onNodeWithText("Écouter le morceau").performClick(); rule.waitForIdle(); shot("44-ecoute")
         rule.onNodeWithText("Léger, 160 Mo").performClick(); rule.onNodeWithText("Télécharger et écouter").performClick()
         assertEquals(listOf("ecoute ALIVE LIGHT"), actions.calls)
+        // La feuille reste ouverte et montre chaque étape, jusqu'au résultat.
+        val t = tracks()[0]; val size = Model.LIGHT.size
+        ui.value = ui.value.copy(listening = Listening(Step.DOWNLOAD, .4f, 0, 1, t, size, 130_000)); rule.waitForIdle()
+        rule.onAllNodesWithText("64 sur 160 Mo, encore 2 min environ")[0].assertExists(); shot("48-telechargement")
+        ui.value = ui.value.copy(model = Model.LIGHT, listening = Listening(Step.LISTEN, .4f, 0, 1, t)); rule.waitForIdle(); shot("49-etape-ecoute")
+        rule.onNodeWithText("Continuer en arrière-plan").performClick(); rule.waitForIdle(); shot("50-lecteur-ecoute")
+        rule.onNodeWithText("Voir les étapes").performClick(); rule.waitForIdle()
+        ui.value = ui.value.copy(listening = null, outcome = Outcome("2 chansons trouvées", "ALIVE : Un chant, Une voix ; Un autre, Une voix")); rule.waitForIdle(); shot("51-resultat")
+        rule.onNodeWithText("Terminé").performClick(); rule.waitForIdle(); rule.onNodeWithText("Terminé").assertDoesNotExist()
+    }
+    @Test fun `un telechargement coupe se reprend`() {
+        show(phone, state().copy(expanded = true, canListen = true, lyrics = missing, received = mapOf(Model.PRECISE to 120_000_000L))); lyrics()
+        rule.onNodeWithText("Écouter le morceau").performClick(); rule.waitForIdle(); shot("52-reprise")
+        rule.onNodeWithText("Reprendre et écouter").performClick(); rule.waitForIdle()
+        ui.value = ui.value.copy(outcome = Outcome("Téléchargement interrompu", "Vérifiez la connexion.", true)); rule.waitForIdle()
+        rule.onNodeWithText("Relancer").performClick(); rule.waitForIdle(); rule.onNodeWithText("Reprendre et écouter").assertExists()
+    }
+    @Test fun `une version d'essai se choisit`() {
+        show(phone, state().copy(offer = true, update = Update("9.9.1", news = listOf("Le téléchargement se suit"), size = 13_000_000, trial = true))); rule.waitForIdle(); shot("53-essai")
+        rule.onNodeWithText("Garder ma version").performClick(); rule.waitForIdle(); assertTrue("plus tard" in actions.calls)
+        ui.value = ui.value.copy(update = null, offer = false, page = Page.Settings); rule.waitForIdle()
+        rule.onNodeWithText("Recevoir les versions d'essai").performScrollTo().performClick(); assertEquals("essais true", actions.calls.last())
     }
     @Test fun `l'ecoute se suit partout`() {
         val t = tracks()[0]

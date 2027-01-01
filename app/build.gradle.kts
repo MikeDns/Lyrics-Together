@@ -54,8 +54,8 @@ android {
         applicationId = "com.lyricpilote.app"
         minSdk = 21
         targetSdk = 36
-        versionCode = 6
-        versionName = "0.6.0"
+        versionCode = 7
+        versionName = "0.6.1"
         // Seul le pont est limité aux 64 bits : filtrer l'appli entière l'interdirait aux vieux téléphones.
         externalNativeBuild.cmake { abiFilters += engineAbis; arguments += "-DMOTEUR=$engineDir" }
     }

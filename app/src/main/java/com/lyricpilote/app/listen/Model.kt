@@ -33,6 +33,8 @@ class Models(context: Context, private val host: String = "https://huggingface.c
     private val root = File(context.noBackupFilesDir, "ecoute")
     fun dir(m: Model) = File(root, m.name.lowercase())
     fun installed(): Model? = Model.entries.find { m -> m.pieces.all { File(dir(m), it.name).length() == it.size } }
+    /** Ce qu'un téléchargement interrompu a déjà laissé : il reprendra de là. */
+    fun received(): Map<Model, Long> = Model.entries.associateWith { m -> m.pieces.sumOf { p -> maxOf(File(dir(m), p.name).length(), File(dir(m), p.name + ".part").length()).coerceAtMost(p.size) } }.filterValues { it > 0 }
     fun delete() { root.deleteRecursively() }
 
     /** Reprend là où une coupure l'a laissé. Lève IOException si un fichier n'est pas celui attendu. */

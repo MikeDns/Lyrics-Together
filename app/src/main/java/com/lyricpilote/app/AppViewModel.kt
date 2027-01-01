@@ -30,7 +30,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), Actions {
     private val lyrics = LyricsRepository(LyricsStore(app), LyricsFolder(app), LrcLib())
     private val prefs = app.getSharedPreferences("reglages", 0)
     private val _ui = MutableStateFlow(UiState(folder = lyrics.folder.label, autoSearch = prefs.getBoolean("auto", true),
-        lockLine = prefs.getBoolean(PlaybackService.ON, true), autoUpdate = prefs.getBoolean("maj", true),
+        lockLine = prefs.getBoolean(PlaybackService.ON, true), autoUpdate = prefs.getBoolean("maj", true), trials = prefs.getBoolean("essais", false),
         look = Look(Mode.entries.find { it.name == prefs.getString("mode", null) } ?: Mode.SYSTEM, Palette.entries.find { it.name == prefs.getString("palette", null) } ?: Palette.COVER, prefs.getBoolean("noir", false)),
         textSize = prefs.getInt("taille", 1), sort = Sort.entries[prefs.getInt("tri", 0).coerceIn(Sort.entries.indices)]))
     val ui = _ui.asStateFlow()
@@ -69,7 +69,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app), Actions {
         if (!_ui.value.autoUpdate || now - lastCheck in 0 until HOUR) return
         try {
             if (updates.refreshRules()) refresh()
-            offer(updates.latest())
+            offer(updates.latest(_ui.value.trials))
             lastCheck = now
             val later = prefs.getString("majPlusTard", null) == release?.version && now - prefs.getLong("majPlusTardLe", 0) in 0 until 48 * HOUR
             if (release != null && !later) _ui.update { it.copy(offer = true) }
@@ -80,18 +80,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app), Actions {
 
     override fun setAutoUpdate(on: Boolean) { prefs.edit { putBoolean("maj", on) }; _ui.update { it.copy(autoUpdate = on) } }
 
+    override fun setTrials(on: Boolean) { prefs.edit { putBoolean("essais", on) }; _ui.update { it.copy(trials = on) }; if (on) checkUpdate() else if (release?.trial == true) offer(null) }
+
     override fun checkUpdate() {
         if (updateJob?.isActive == true) return
         updateJob = viewModelScope.launch {
             try {
                 if (updates.refreshRules()) refresh()
-                offer(updates.latest())
+                // Demandée à la main, une version d'essai est proposée même à qui suit les stables : il choisit.
+                offer(updates.latest(_ui.value.trials) ?: updates.latest(true))
                 if (release != null) _ui.update { it.copy(offer = true) } else say("L'appli est à jour.")
             } catch (_: IOException) { say("Impossible de vérifier : pas de réponse de GitHub.") }
         }
     }
 
-    private fun shown(r: Release, progress: Float? = null) = Update(r.version, progress, r.news, r.size)
+    private fun shown(r: Release, progress: Float? = null) = Update(r.version, progress, r.news, r.size, r.trial)
     override fun offerShown() = _ui.update { it.copy(offer = false) }
     override fun laterUpdate() = prefs.edit { putString("majPlusTard", release?.version); putLong("majPlusTardLe", System.currentTimeMillis()) }
     fun resumed() { viewModelScope.launch { autoCheck() } }
@@ -118,8 +121,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app), Actions {
 
     init {
         _ui.update { it.copy(canListen = Engine.available, model = models.installed(), suited = ListenService.suited(app), autoListen = prefs.getBoolean("ecoute", true)) }
-        viewModelScope.launch { ListenService.state.collect { l -> _ui.update { it.copy(listening = l, model = if (l == null || it.model == null && l.step == Step.LISTEN) models.installed() else it.model) } } }
-        viewModelScope.launch { ListenService.messages.collect(::say) }
+        viewModelScope.launch { ListenService.state.collect { l -> _ui.update { it.copy(listening = l, received = if (l == null) models.received() else it.received, model = if (l == null || it.model == null && l.step == Step.LISTEN) models.installed() else it.model) } } }
+        viewModelScope.launch { ListenService.outcome.collect { o -> _ui.update { it.copy(outcome = o) }; if (o != null) say("${o.title}. ${o.detail}") } }
         viewModelScope.launch { ListenService.results.collect { (t, doc) -> show(t, doc); shareAll() } }
         if (reports.lastCrash() != null) _ui.update { it.copy(crashed = true) }
         viewModelScope.launch { Updates.results.collect(::say) }
@@ -162,10 +165,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app), Actions {
         stopped = false
         val todo = if (track != null) listOf(track) else _ui.value.toHear
         if (todo.isEmpty()) { say("Tous les morceaux ont déjà été écoutés."); return }
-        if (!ListenService.start(getApplication(), todo, _ui.value.model ?: model)) say("Rouvrez l'appli pour lancer l'écoute.")
+        if (!ListenService.start(getApplication(), todo, _ui.value.model ?: model)) _ui.update { it.copy(outcome = Outcome("Écoute impossible", "Android a refusé de la lancer. Rouvrez l'appli, puis relancez.", true)) }
     }
     override fun stopListening() { stopped = true; ListenService.stop(getApplication()) }
-    override fun deleteModel() { stopListening(); models.delete(); _ui.update { it.copy(model = null) } }
+    override fun deleteModel() { stopListening(); models.delete(); _ui.update { it.copy(model = null, received = emptyMap()) } }
     override fun setAutoListen(on: Boolean) { prefs.edit { putBoolean("ecoute", on) }; _ui.update { it.copy(autoListen = on) } }
 
     /** Après une recherche, sans rien demander : le modèle est là, donc la fonction a été choisie. */

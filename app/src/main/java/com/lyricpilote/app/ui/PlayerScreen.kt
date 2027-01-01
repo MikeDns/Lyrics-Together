@@ -85,6 +85,16 @@ fun PlayerScreen(ui: UiState, position: State<Long>, actions: Actions, onSheet: 
         CompositionLocalProvider(LocalContentColor provides Color.White, LocalAccent provides rememberAccent(art)) {
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), horizontalAlignment = Alignment.CenterHorizontally) {
                 TopBar(ui, pane, docked, actions, onSheet)
+                // Visible quel que soit le volet : on sait toujours où en est l'écoute.
+                ui.listening?.let { l ->
+                    Column(Modifier.widthIn(max = 640.dp).fillMaxWidth().clickable(onClickLabel = "Voir les étapes") { onSheet(Sheet.Listen(track)) }.padding(horizontal = 24.dp, vertical = 6.dp)) {
+                        Text(l.title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (!low) Text(l.detail, color = Soft, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val bar = Modifier.fillMaxWidth().padding(top = 6.dp)
+                        if (l.measured) LinearProgressIndicator({ l.progress.coerceIn(0f, 1f) }, bar, LocalAccent.current, Color.White.copy(alpha = .2f), drawStopIndicator = {})
+                        else LinearProgressIndicator(bar, LocalAccent.current, Color.White.copy(alpha = .2f))
+                    }
+                }
                 val area = Modifier.weight(1f).widthIn(max = 640.dp).fillMaxWidth()
                 AnimatedContent(pane, area, transitionSpec = {
                     (fadeIn(tween(260, 60)) + scaleIn(tween(320), .94f)) togetherWith (fadeOut(tween(140)) + scaleOut(tween(200), .97f))
@@ -188,7 +198,7 @@ private fun ArtPane(ui: UiState, art: Bitmap?, position: State<Long>, actions: A
         if (lines.isNotEmpty()) {
             Text(lines.getOrNull(at)?.text?.ifBlank { "♪" } ?: "♪", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(lines.getOrNull(at + 1)?.text.orEmpty(), Modifier.padding(top = 4.dp), color = Dim, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        } else Text(if (ui.hearsCurrent && doc?.kind != LyricsKind.PLAIN) "Écoute en cours, ${(ui.listening!!.progress * 100).toInt()} %" else when (doc?.kind) {
+        } else Text(if (ui.hearsCurrent && doc?.kind != LyricsKind.PLAIN) "Les paroles arrivent" else when (doc?.kind) {
             LyricsKind.PLAIN -> "Lire les paroles"
             LyricsKind.INSTRUMENTAL -> "Morceau instrumental"
             LyricsKind.NOT_FOUND -> "Paroles introuvables"
@@ -268,7 +278,7 @@ private fun LyricsArea(ui: UiState, position: State<Long>, actions: Actions, mod
     if (timing != null) { TimingArea(timing, actions, size, modifier); return }
     val doc = (ui.lyrics as? LyricsState.Ready)?.doc
     if (ui.hearsCurrent && (doc == null || doc.kind == LyricsKind.NOT_FOUND)) {
-        Notice("Le téléphone écoute ce morceau", "${(ui.listening!!.progress * 100).toInt()} % entendus. Les paroles s'afficheront ici.", modifier); return
+        Notice("Les paroles arrivent", "Elles s'afficheront ici dès que le téléphone aura fini d'écouter le morceau. Vous pouvez continuer à utiliser l'appli ou éteindre l'écran.", modifier) { Plain("Voir les étapes", onListen) }; return
     }
     when (val s = ui.lyrics) {
         LyricsState.Loading -> Notice("Recherche des paroles…", null, modifier)
