@@ -80,7 +80,8 @@ android {
     buildFeatures { compose = true; buildConfig = true }
     testOptions.unitTests {
         isIncludeAndroidResources = true
-        all { it.maxHeapSize = "2g"; it.setForkEvery(1); it.maxParallelForks = 3; it.systemProperty("robolectric.pixelCopyRenderMode", "hardware") }
+        all { it.maxHeapSize = "2g"; it.setForkEvery(1); it.maxParallelForks = 3; it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
+            System.getenv("LYRIC_ENGINE_LIB")?.let { d -> it.systemProperty("java.library.path", d) } }
     }
 }
 
