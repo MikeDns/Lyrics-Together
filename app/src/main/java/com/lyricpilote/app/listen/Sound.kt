@@ -8,6 +8,7 @@ import android.media.MediaFormat
 import android.net.Uri
 import java.io.IOException
 import java.nio.ByteOrder
+import kotlin.coroutines.cancellation.CancellationException
 
 /** Découpe un morceau en passages d'au plus 28 s, coupés au moment le plus calme pour ne pas trancher un mot. */
 class Slicer(private val rate: Int, private val out: (FloatArray, Int, Long) -> Unit) {
@@ -86,7 +87,8 @@ object Sound {
                 } else if (fed && ++idle > 400) throw IOException("Décodage bloqué")
             }
             slicer?.end()
-        } catch (e: IllegalStateException) { throw IOException("Ce fichier ne peut pas être décodé", e) }
+        } catch (e: CancellationException) { throw e } // Une annulation est aussi une IllegalStateException.
+        catch (e: IllegalStateException) { throw IOException("Ce fichier ne peut pas être décodé", e) }
         catch (e: IllegalArgumentException) { throw IOException("Ce fichier ne peut pas être décodé", e) }
         finally { codec?.release(); extractor.release() }
     }

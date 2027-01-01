@@ -44,7 +44,11 @@ class ListenService : Service() {
         try { ServiceCompat.startForeground(this, ID, notification(state.value), type) }
         catch (_: IllegalStateException) { finish(); return START_NOT_STICKY } // Android refuse si l'appli vient de passer à l'arrière-plan.
         if (intent?.action == STOP) finish()
-        else if (job?.isActive != true) job = scope.launch { try { work() } finally { withContext(NonCancellable + Dispatchers.Main) { finish() } } }
+        else if (job?.isActive != true) job = scope.launch {
+            work()
+            // Une tâche annulée a déjà fait son ménage : le refaire viderait la file d'une écoute relancée entre-temps.
+            withContext(Dispatchers.Main) { finish() }
+        }
         return START_NOT_STICKY
     }
 
@@ -85,6 +89,7 @@ class ListenService : Service() {
                         Sound.slices(this, t.uri, { !context.isActive }) { samples, count, rate, at ->
                             context.ensureActive()
                             heard += engine.listen(samples, count, rate, at)
+                            context.ensureActive()
                             step((at + count * 1000L / rate).toFloat() / t.durationMs.coerceAtLeast(1))
                         }
                         context.ensureActive()
