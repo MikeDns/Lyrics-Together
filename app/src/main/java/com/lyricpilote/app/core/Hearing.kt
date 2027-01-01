@@ -23,6 +23,8 @@ object Hearing {
 
     private val aside = Regex("\\[[^]]*]|\\([^)]*\\)|\\*[^*]*\\*|[♪♫~]+")
     /** Ce que le modèle écrit sur de la musique seule, appris dans des sous-titres. */
+    private const val LONG_MS = 7 * 60_000L
+    private const val WINDOW_MS = 100_000L
     private val invented = Regex("amara\\.org|sous-titr|subtitles? by|thanks? (?:you )?for watching|merci d'avoir regard", RegexOption.IGNORE_CASE)
     private val gap = Regex("[^\\p{L}\\p{N}]+")
     private val small = ("the a an of to in on and or is are was be it its i im you your he she we they my me so that this for with as at by from oh ooh yeah la na hey will ill all " +
@@ -98,20 +100,39 @@ object Hearing {
      * Un enregistrement peut enchaîner plusieurs chants : chaque passage inexpliqué est cherché à son tour.
      */
     suspend fun recognize(heard: List<Heard>, durationMs: Long, hints: List<String>, given: List<Candidate> = emptyList(), search: suspend (String) -> List<Candidate>): Hearsay {
-        var budget = 30
+        // Une heure de musique contient une quinzaine de chants : les recherches suivent la durée.
+        var budget = 30 + ((heard.lastOrNull()?.timeMs ?: 0) / 30_000).toInt().coerceAtMost(240)
+        var missed = 0
         val asked = HashSet<String>()
         val known = LinkedHashMap<Long, Candidate>().apply { given.forEach { put(it.id, it) } }
-        suspend fun ask(q: String) { if (budget > 0 && asked.add(q.lowercase())) { budget--; search(q).forEach { known[it.id] = it } } }
+        val texts = HashMap<Long, Set<Pair<String, String>>>()
+        fun explains(said: List<List<String>>, c: Candidate) = cover(said, texts.getOrPut(c.id) { pairs(lyricsOf(c).flatMap(::words)).toSet() })
+        suspend fun ask(q: String): List<Candidate> {
+            if (budget <= 0 || !asked.add(q.lowercase())) return emptyList()
+            budget--
+            // Sur un long fichier, une réponse manquée ne doit pas perdre tout le reste.
+            val got = try { search(q).also { missed = 0 } } catch (e: java.io.IOException) { if (++missed > 2) throw e; emptyList() }
+            got.forEach { known[it.id] = it }
+            return got
+        }
 
         suspend fun part(from: Int, to: Int, top: Boolean): List<Part> {
             val here = heard.subList(from, to)
             val said = here.map { words(it.text) }
             if (said.sumOf { it.size } < 25) return emptyList()
-            fun best(): List<Pair<Candidate, Cover>> = known.values.mapNotNull { c -> cover(said, pairs(lyricsOf(c).flatMap(::words)).toSet())?.let { c to it } }.sortedByDescending { it.second.worth }
+            fun best(): List<Pair<Candidate, Cover>> = known.values.mapNotNull { c -> explains(said, c)?.let { c to it } }.sortedByDescending { it.second.worth }
             val total = said.sumOf { pairs(it).size }
             if (top) hints.forEach { ask(it) }
+            val long = here.last().timeMs - here.first().timeMs > LONG_MS
+            // Dans une longue suite de chants, aucun refrain ne domine : on cherche fenêtre par fenêtre.
+            if (long && top) here.groupBy { it.timeMs / WINDOW_MS }.values.forEach { w ->
+                val inside = w.map { words(it.text) }
+                val all = inside.sumOf { pairs(it).size }
+                fun known(c: Collection<Candidate>) = c.any { (explains(inside, it)?.worth ?: 0.0) > all * .35 }
+                if (!known(known.values)) for (q in queries(w, 6)) if (known(ask(q))) break
+            }
             var found = best()
-            for (q in queries(here)) {
+            if (!long) for (q in queries(here)) {
                 // Assez ressemblant pour ne plus chercher.
                 if (found.isNotEmpty() && found[0].second.worth > total * .35) break
                 ask(q); found = best()

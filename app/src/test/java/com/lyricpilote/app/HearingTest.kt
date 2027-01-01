@@ -48,6 +48,26 @@ class HearingTest {
         assertEquals(80_000L, r.lines.first { it.text == garden[0] }.timeMs)
     }
 
+    /** Dix-huit chants de mots inventés, enchaînés sur plus d'une heure, avec une coupure de réseau au passage. */
+    @Test fun `une longue playlist retrouve chaque chant`() {
+        val r = java.util.Random(7); val syl = listOf("ba", "ko", "ri", "mu", "ten", "sol", "fa", "vi", "lor", "qua", "pe", "zan")
+        fun word() = (0..2).joinToString("") { syl[r.nextInt(syl.size)] }
+        val all = (1..18L).map { n ->
+            val title = "${word()} ${word()}"; val refrain = listOf("$title ${word()} ${word()}", "$title ${word()} ${word()} ${word()}")
+            fun verse() = List(6) { List(5) { word() }.joinToString(" ") }
+            Triple(n, title, verse() + refrain + verse() + refrain + verse() + refrain + refrain)
+        }
+        val songs = all.map { (n, t, l) -> song(n, t, l, 220_000) }
+        val h = all.flatMapIndexed { i, (_, _, l) -> l.mapIndexed { j, t -> Heard(i * 220_000L + 10_000 + j * 8_000, t) } }
+        var n = 0
+        val found = runBlocking { Hearing.recognize(h, 18 * 220_000L, listOf("Chill playlist")) { q ->
+            if (++n == 5) throw java.io.IOException("coupure")
+            songs.filter { c -> Hearing.words(q).all { it in Hearing.words(c.title) } }
+        } }
+        assertEquals((1..18L).toList(), found.songs.map { it.id })
+        assertTrue("$n recherches", n < 160)
+    }
+
     @Test fun `une version plus lente garde les instants entendus et le vrai texte`() {
         val h = heard(harbour.map { it.replace("danse", "dense") }, every = 9_000)
         val r = run(h, 110_000)
